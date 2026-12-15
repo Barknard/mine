@@ -50,6 +50,8 @@ import { KID_SPEED } from './kid.js';
 // how much of the time lost by walking the shortest way (through mud) instead of the quick way is still forgiven,
 // beach by beach; Little mode never goes under LITTLE_SLACK
 const TIP_HOLD = 1.5;   // seconds a new tip stays up before a tap can answer it
+const TIP_ANY = 6;      // after this long any tap anywhere answers a tip (in case the thing it points at is hard to hit)
+const TIP_SELF = 20;    // and after this long it closes by itself: a tip must never be able to hold the game up for good
 // (Big mode stops forgiving the slow way much sooner: by Umbrellas you need the quick way)
 const SLACK = [1, 0.8, 0.65, 0.5, 0.4, 0.3], LAP_SLACK = 0.2, LITTLE_SLACK = 0.8;
 const BIG_SLACK = [1, 0.55, 0.35, 0.2, 0.1, 0.05];
@@ -126,6 +128,7 @@ export class Game {
   // always: a how-to stop for a new idea on a later beach (not only during First Beach's how-to)
   teach(id, target, always = false) {
     if (!(this.tut.active || always) || this.tut.done.has(id) || this.tut.step || (always && !this.running)) return false;
+    if (this.phase === 'beachEnd' || this.endKind) return false;   // never in the middle of a win or loss: it comes back next time
     this.tut.step = { id, target };
     this.tut.shown = 0;
     this.coach.show(id, target);
@@ -139,6 +142,11 @@ export class Game {
     this.tut.step = null;
     this.coach.hide();
   }
+  // a tip that has been up a while: any tap answers it (see TIP_ANY)
+  get tipStale() { return !!this.tut.step && this.tut.step.id !== 'walk' && (this.tut.shown || 0) >= TIP_ANY; }
+  skipTip() { const s = this.tut.step; if (s) this.learned(s.id); }
+  // something went wrong in a frame: never leave the game held on a tip
+  recover() { this.tut.step = null; this.coach.hide(); }
   // a tap that walks the kid somewhere
   onWalk() { this.learned('walk', 'item', 'mine', 'walker', 'poop', 'blocker', 'castle', 'palm', 'lifeguard', 'pool', 'wind', 'mud', 'wade', 'boardwalk', 'dune', 'dive', 'diveShield'); }
   // the grown-up panel: forget which tips have been seen, so the how-to and every first-time tip show again
@@ -690,7 +698,10 @@ export class Game {
     if (this.tut.active && this.phase !== 'beachEnd' && !this.tut.round && !this.kid.moving) {
       this.teach('walk', () => new THREE.Vector3(this.kid.pos.x - 1.3, this.kid.pos.y, this.kid.pos.z - 1.3));
     }
-    if (this.tut.step) this.tut.shown = (this.tut.shown || 0) + dt;
+    if (this.tut.step) {
+      this.tut.shown = (this.tut.shown || 0) + dt;
+      if (this.tut.shown > TIP_SELF && this.tut.step.id !== 'walk') this.skipTip();   // nobody answered: carry on anyway
+    }
     if (this.paused) return;            // everything holds still until the child does the thing
     this.clock = (this.clock || 0) + dt;
     // the kid steps round gulls standing on the sand

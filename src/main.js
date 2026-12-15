@@ -208,6 +208,8 @@ const marker = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.26, 28).rotateX(-Ma
 marker.renderOrder = 3; scene.add(marker);
 let markerT = 9;
 function walk(x, z) {
+  // a tap always answers a tip that waits for a walk, whatever the kid is doing (a cheer or a dance used to swallow it)
+  if (game.paused && !game.waitsForToggle && !game.waitsForGull) game.onWalk();
   if (kid.mood === 'cheer' || kid.mood === 'dance' || game.waitsForToggle || game.waitsForGull) return;
   // a tap the kid can't walk to still answers a tip that waits for a walk
   if (!kid.walkTo(x, z)) { if (game.paused) game.onWalk(); return; }
@@ -228,6 +230,7 @@ canvas.addEventListener('pointerdown', (e) => {
   if (inCorner >= 2) { clearTimeout(cornerT); cornerT = setTimeout(() => panel.open(), 2000); return; }
   if (ptrs.size > 1 || panel.isOpen || turnMe.on) return;
   if (game.tipFresh) { dragId = null; return; }   // a tip has just come up: let it be seen first
+  if (game.tipStale) game.skipTip();               // a tip that has been up a while: any tap carries on
   const r = rayAt(e);
   // a tap on (or right next to) a gull shoos it, once the beaches have got to shooing
   if (game.canShoo) {
@@ -279,6 +282,7 @@ function keyWalk() {
   if (keys.has('arrowright') || keys.has('d')) sx += 1;
   if (!sx && !sy) return;
   if (game.tipFresh) return;
+  if (game.tipStale) game.skipTip();
   // screen directions on the sand: up the screen is toward -x -z
   const dx = sx * Math.cos(AZ) - sy * Math.sin(AZ), dz = -sx * Math.sin(AZ) - sy * Math.cos(AZ);
   const l = Math.hypot(dx, dz);
@@ -288,11 +292,21 @@ function keyWalk() {
 // ---------------- loop
 let last = performance.now(), time = 0, frameAvg = 16, slowFrames = 0, endShown = false;
 document.addEventListener('visibilitychange', () => { if (document.hidden) { audio.suspend(); saveNow(); } else { audio.resume(); last = performance.now(); } });
+let errors = 0, idleT = 1;
 function loop(now) {
   requestAnimationFrame(loop);
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  if (panel.isOpen || turnMe.on || menu.isOpen) { draw(); return; }
+  // a mistake in one frame must not stop the game: note it, let go of any tip, carry on with the next frame
+  try { tick(dt); } catch (err) {
+    if (errors++ < 5) console.error('MINE! frame error', err);
+    try { game.recover(); draw(); } catch (e) { /* nothing more to do this frame */ }
+  }
+}
+function tick(dt) {
+  // behind the main screen or the grown-up panel nothing moves: draw a few times a second, not 60 (saves battery)
+  if (panel.isOpen || turnMe.on || menu.isOpen) { idleT += dt; if (idleT > 0.25) { idleT = 0; draw(); } return; }
+  idleT = 1;
   time += dt;
   keyWalk();
   daylight.paused = turnMe.on || game.paused;   // the play clock waits while the how-to waits
@@ -362,4 +376,4 @@ try {
   }
 } catch (e) { /* fine without it */ }
 
-window.mine = { game, world, grid, kid, audio, daylight, camera, store, saves, menu };
+window.mine = { game, world, grid, kid, audio, daylight, camera, store, saves, menu, frameErrors: () => errors };
