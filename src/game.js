@@ -1,8 +1,8 @@
 // The rules and the fairness. A round: the item pops up somewhere on the sand, the kid heads for it, and after a hidden
 // head start the gulls spot it, shout "MINE!" and fly for it. Whoever gets there first takes it.
 //
-// The kid clears a beach with 3 catches in total. The gulls only win a beach with 3 in a row: any catch by the kid
-// wipes their streak. If the gulls do get 3 in a row, the same beach starts again, a little easier.
+// First to 3 wins the beach: the kid needs 3 catches, the gulls 3 grabs, both counted over the whole beach (a catch no
+// longer wipes the gulls' count). If the gulls get there first, the same beach starts again, a little easier.
 //
 // The head start is worked out fresh for every item: how long the kid will take (time to notice, the walk round what is
 // in the way, a moment for each bridge or gate to tap) against how long the gulls will take, times a margin that eases
@@ -60,10 +60,10 @@ import { Coach } from './coach.js';
 import { Helpers } from './helpers.js';
 
 const MODES = {
-  little: { reaction: 1.6, margin: [1.9, 1.05], minD: 0.8, cruise: [3.2, 4.0], walk: [1.3, 1.7], walkChance: 0.35, toggle: 1.8, rubber: 0.85, win: 0.08, loss: 0.18, mercy: 1.5, spot: [0.6, 0.35] },
+  little: { reaction: 1.6, margin: [1.9, 1.05], minD: 0.8, cruise: [3.2, 4.0], walk: [1.3, 1.7], walkChance: 0.35, toggle: 1.8, rubber: 0.85, win: 0.08, loss: 0.18, mercy: 1.5, mercy1: 0.8, spot: [0.6, 0.35] },
   // Big: a tighter head start that climbs faster with each catch (win) and gives less back for a loss, so a kid who
   // keeps winning soon meets gulls that make them find the quick way
-  big:    { reaction: 0.7, margin: [1.9, 0.62], minD: 0.3, cruise: [4.0, 5.6], walk: [1.7, 2.2], walkChance: 0.5, toggle: 1.1, rubber: 0, win: 0.12, loss: 0.15, mercy: 0.5, spot: [0.28, 0.18] },
+  big:    { reaction: 0.7, margin: [1.9, 0.62], minD: 0.3, cruise: [4.0, 5.6], walk: [1.7, 2.2], walkChance: 0.5, toggle: 1.1, rubber: 0, win: 0.09, loss: 0.15, mercy: 1.2, mercy1: 0.4, spot: [0.28, 0.18] },
 };
 
 export class Game {
@@ -288,7 +288,7 @@ export class Game {
     // made-up levels: Big forgives a little of the slow way at first, then none from level 19; Little the usual
     let s = this.n < HANDMADE ? (big ? BIG_SLACK : SLACK)[this.n] : (big ? Math.max(0, 0.15 - 0.0125 * (this.n - HANDMADE + 1)) : LAP_SLACK);
     if (!big) s = Math.max(s, LITTLE_SLACK);
-    if (this.streak === 2) s = Math.min(1, s + (big ? 0.15 : 0.3));     // two lost in a row: forgive more before the third
+    if (this.streak === 2) s = Math.min(1, s + (big ? 0.15 : 0.3));     // one more and the gulls win the beach: forgive more
     return s;
   }
   get terrain() { const L = this.level; return !!(L.mud || L.shallows || L.soft || L.walks); }
@@ -354,7 +354,9 @@ export class Game {
     // a gull may go and stand in the way (it is not racing this time, and the kid gets a little extra for it)
     const blocker = tutRound ? null : this.pickBlocker(x, z, now || grid.path(kid.x, kid.z, x, z, grid.best));
     if (blocker) T += 0.4;
-    if (this.streak === 2) T += M.mercy;     // two lost in a row: a little extra help before the third
+    // the gulls' count carries over catches (first to 3), so the help grows with it: a little once they have one,
+    // more when one more grab would win them the beach
+    if (this.streak === 2) T += M.mercy; else if (this.streak === 1) T += M.mercy1;
     T += this.assist;
     if (tutRound === 1) T += 6;              // the how-to: the first item is the kid's for sure
     else if (tutRound === 2) T += 1.5;
@@ -647,9 +649,8 @@ export class Game {
       if (g.state === 'chase') { g.goHome(); if (Math.random() < 0.5) setTimeout(() => this.audio.gullCall(g.voice * 0.9, g.pan || 0, 0.5, g.i), 300); }
     }
     this.kidScore++;
-    this.streak = 0;
     this.d = Math.min(1, this.d + this.M.win);
-    this.hud.score(this.kidScore, 0);
+    this.hud.score(this.kidScore, this.streak);   // the gulls keep what they have (first to 3)
     this.phase = 'after';
     if (this.kidScore >= 3) {
       this.wait = 3.6; this.endKind = 'won';

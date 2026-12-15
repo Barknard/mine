@@ -58,17 +58,40 @@ export class GameAudio {
         this.build();
         this.load();
       }
-      if (this.ctx.state !== 'running') this.ctx.resume();
+      if (this.ctx.state !== 'running' && !this.held) this.ctx.resume();
     } catch (e) { /* sound is optional */ }
   }
   get ready() { return !!this.ctx; }
 
   suspend() { try { this.ctx && this.ctx.state === 'running' && this.ctx.suspend(); } catch (e) { /* ignore */ } }
-  resume() { try { this.ctx && this.ctx.state !== 'running' && this.ctx.resume(); } catch (e) { /* ignore */ } }
+  resume() { if (this.held) return; try { this.ctx && this.ctx.state !== 'running' && this.ctx.resume(); } catch (e) { /* ignore */ } }
+
+  // Silence everything while the game is put down (the phone turned upright): the volume drops at once and the sound
+  // stops a moment later. Coming back, the sound starts again with the volume still down for a beat, so anything that
+  // was queued meanwhile plays into silence instead of all at once, then the volume comes back up.
+  hold(on) {
+    if (!!on === !!this.held) return;
+    this.held = !!on;
+    clearTimeout(this.holdT);
+    if (!this.ctx || !this.master) return;
+    const c = this.ctx;
+    try {
+      if (on) {
+        this.master.gain.cancelScheduledValues(c.currentTime);
+        this.master.gain.setTargetAtTime(0, c.currentTime, 0.02);
+        this.holdT = setTimeout(() => this.suspend(), 250);
+      } else {
+        if (c.state !== 'running') c.resume();
+        this.master.gain.cancelScheduledValues(c.currentTime);
+        this.master.gain.setValueAtTime(0, c.currentTime);
+        this.holdT = setTimeout(() => { if (!this.held) this.master.gain.setTargetAtTime(this.volume * 0.8, c.currentTime, 0.2); }, 300);
+      }
+    } catch (e) { /* sound is optional */ }
+  }
 
   setVolume(v) {
     this.volume = v;
-    if (this.master) this.master.gain.setTargetAtTime(v * 0.8, this.ctx.currentTime, 0.2);
+    if (this.master && !this.held) this.master.gain.setTargetAtTime(v * 0.8, this.ctx.currentTime, 0.2);
   }
 
   build() {
@@ -78,7 +101,7 @@ export class GameAudio {
     this.limiter.attack.value = 0.005; this.limiter.release.value = 0.25;
     this.master = c.createGain(); this.master.gain.value = 0;
     this.master.connect(this.limiter).connect(c.destination);
-    this.master.gain.setTargetAtTime(this.volume * 0.8, c.currentTime, 0.3);
+    if (!this.held) this.master.gain.setTargetAtTime(this.volume * 0.8, c.currentTime, 0.3);
     const len = c.sampleRate * 2, nb = c.createBuffer(1, len, c.sampleRate), d = nb.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
     this.noise = nb;

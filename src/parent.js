@@ -38,7 +38,7 @@ export class ParentPanel {
     el.id = 'parent';
     el.innerHTML = `<div class="card" role="dialog" aria-label="Grown-up settings">
       <h2>Grown-ups</h2>
-      <p class="sub">Tap the sand to walk there, or drag to lead the way. Tap umbrellas, bridges and gates to change them. Get the mystery thing before the gulls: 3 catches clears a beach. The gulls need 3 in a row to win one. Some gulls land and walk: umbrellas only stop the flyers, rocks and water only stop the walkers. First Beach teaches all of this and waits at each step. After the six beaches, every level is a new beach made up by the game, a little harder each time. Progress saves on this device, one save for Little and one for Big.</p>
+      <p class="sub">Tap the sand to walk there, or drag to lead the way. Tap umbrellas, bridges and gates to change them. Get the mystery thing before the gulls: First to 3 wins the beach: 3 catches for the kid, 3 grabs for the gulls. Some gulls land and walk: umbrellas only stop the flyers, rocks and water only stop the walkers. First Beach teaches all of this and waits at each step. After the six beaches, every level is a new beach made up by the game, a little harder each time. Progress saves on this device, one save for Little and one for Big.</p>
       <div class="row"><div class="lbl">Who is playing</div><div class="seg" data-k="mode">
         <button data-v="little">Little (2 to 3)</button><button data-v="big">Big (5 and up)</button></div>
         <div class="sub" style="margin-top:6px">Each has its own saved game; switching opens the main screen.</div></div>

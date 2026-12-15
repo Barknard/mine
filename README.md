@@ -21,3 +21,9 @@ The page loads `mine.js`, one file built from `src/` and three.js. After changin
 
 - `v1` branch: the first full version, kept as it was
 - `main`: the latest
+
+## License
+
+Source available, not for profit: the game's code, art and Eddie's gull recordings are under the PolyForm Noncommercial License 1.0.0 (see `LICENSE`). Anyone may use, change and share them for noncommercial purposes; selling them or using them to make money is not allowed.
+
+Some files keep their own terms: three.js is MIT (`vendor/three-LICENSE.txt`, and `mine.js.LEGAL.txt` / `genworker.js.LEGAL.txt` for the built files), and the other sound effects are CC0 1.0, each listed in `CREDITS.md`.

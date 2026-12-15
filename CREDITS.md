@@ -20,7 +20,7 @@ Everything was converted to mono MP3 and made quieter for small ears (loudness n
 | `sfx/waves.mp3` | the sea, looped | "fiji_beach", https://freesound.org/people/c97059890/sounds/21754/ | c97059890 | CC0 1.0 | github.com/minetest-technic/technic_game (mods/ambience/sounds/fiji_beach.ogg; its SoundLicenses.txt lists it as CC0) |
 | `sfx/beach-won.mp3` | you cleared the beach | Kenney "Music Jingles" (jingles_STEEL02), https://kenney.nl/assets/music-jingles | Kenney | CC0 1.0 | github.com/iree-gd/iree.gd (sample/assets/audio/steel_jingles) |
 | `sfx/catch.mp3` | you got the item | Kenney "Music Jingles" (jingles_STEEL10) | Kenney | CC0 1.0 | same as above |
-| `sfx/beach-lost.mp3` | the gulls got 3 in a row | Kenney "Music Jingles" (jingles_STEEL05) | Kenney | CC0 1.0 | same as above |
+| `sfx/beach-lost.mp3` | the gulls won the beach | Kenney "Music Jingles" (jingles_STEEL05) | Kenney | CC0 1.0 | same as above |
 | `sfx/item-pop.mp3`, `tap.mp3` | the item appears, a tap on the sand | Kenney "Interface Sounds" (pluck_001, drop_002), https://kenney.nl/assets/interface-sounds | Kenney | CC0 1.0 | github.com/Calinou/kenney-interface-sounds |
 | `sfx/umbrella-open.mp3`, `umbrella-fold.mp3`, `gate.mp3` | umbrellas and the gate | Kenney "Interface Sounds" (maximize_006, minimize_006, switch_002) | Kenney | CC0 1.0 | same as above |
 

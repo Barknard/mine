@@ -42,7 +42,7 @@ const YES = `<svg viewBox="0 0 24 24" fill="none" stroke="#2a2118" stroke-width=
 const NO = `<svg viewBox="0 0 24 24" fill="none" stroke="#2a2118" stroke-width="3.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
 
 export class Menu {
-  // acts: { newGame(), load(), setMode(m), saved(m) -> save or null, mode() -> 'little' | 'big' }
+  // acts: { newGame(), load(), setMode(m), saved(m) -> save or null, mode() -> 'little' | 'big', ready() -> promise }
   constructor(acts) {
     this.acts = acts;
     const st = document.createElement('style'); st.textContent = CSS; document.head.appendChild(st);
@@ -60,7 +60,12 @@ export class Menu {
     for (const t of ['pointerdown', 'touchstart', 'wheel']) el.addEventListener(t, (e) => e.stopPropagation(), { passive: true });
     this.loadBtn = el.querySelector('.load');
     this.badge = el.querySelector('.badge');
-    el.querySelector('.new').addEventListener('click', () => {
+    el.querySelector('.new').addEventListener('click', async () => {
+      // the saved game may still be on its way from the player's account (save.js): don't start over before it's here
+      if (this.waiting) return;
+      this.waiting = true;
+      try { if (this.acts.ready) await this.acts.ready(); } finally { this.waiting = false; }
+      if (!this.isOpen) return;
       const s = this.acts.saved(this.acts.mode());
       if (s && s.n > 0) { el.querySelector('.was').textContent = `(the saved game is on level ${s.n + 1})`; el.classList.add('asking'); return; }
       this.go('newGame');

@@ -69,11 +69,13 @@ function applySave(s) {
   game.tut.done = new Set(s.tips); game.tut.step = null;
   return s.n;
 }
-function saveNow() {
-  if (!game.running) return;   // nothing is saved until a game is started from the main screen
-  saves.put(game.mode, { n: game.n, run: game.run, d: game.d, assist: game.assist, tips: game.tut.done });
+// saved at the start of every beach, every few seconds while playing (how tricky the gulls are, tips seen), and
+// whenever the game is put down: the phone turned upright, the app switched away, the tab closed
+function saveNow(leaving = false) {
+  if (game.running) saves.put(game.mode, { n: game.n, run: game.run, d: game.d, assist: game.assist, tips: game.tut.done });   // nothing is saved until a game is started from the main screen
+  if (leaving) saves.flush();
 }
-game.onLevel = saveNow;
+game.onLevel = () => saveNow(true);   // a new beach: sent to the account copy at once
 game.loadBeach(applySave(saves.get(store.data.mode)));
 step(0.95);
 
@@ -127,8 +129,11 @@ if (window.visualViewport) window.visualViewport.addEventListener('resize', layo
 
 // ---------------- screens around the game
 const goodnight = new Goodnight();
-const turnMe = new TurnMe((on) => { daylight.paused = on; });
+// a phone turned back upright puts the game down: everything stops where it is and the sound goes quiet, until it is
+// turned sideways again
+const turnMe = new TurnMe((on) => { daylight.paused = on; audio.hold(on); if (on) saveNow(true); else last = performance.now(); });
 daylight.paused = turnMe.on;
+audio.hold(turnMe.on);
 new FullScreen();
 let started = false;
 function startPlay() {
@@ -148,6 +153,7 @@ function switchMode(m) {
 const menu = new Menu({
   mode: () => game.mode,
   saved: (m) => saves.get(m),
+  ready: () => saves.whenReady(),
   setMode: switchMode,
   newGame() {
     audio.unlock();
@@ -162,6 +168,8 @@ const menu = new Menu({
   },
 });
 menu.open();
+// the account copy of the saves can arrive a moment after the page opens (save.js): show its Load straight away
+saves.onChange(() => { if (menu.isOpen) menu.refresh(); });
 const panel = new ParentPanel(store, {
   setting(k, v) {
     if (k === 'minutes') daylight.sessionLength = v * 60;
@@ -299,8 +307,10 @@ function keyWalk() {
 
 // ---------------- loop
 let last = performance.now(), time = 0, frameAvg = 16, slowFrames = 0, endShown = false;
-document.addEventListener('visibilitychange', () => { if (document.hidden) { audio.suspend(); saveNow(); } else { audio.resume(); last = performance.now(); } });
-let errors = 0, idleT = 1;
+document.addEventListener('visibilitychange', () => { if (document.hidden) { audio.suspend(); saveNow(true); } else { audio.resume(); last = performance.now(); } });
+// closing the tab or swiping the app away: phones may skip the hidden step, so save here too
+window.addEventListener('pagehide', () => saveNow(true));
+let errors = 0, idleT = 1, saveT = 0;
 function loop(now) {
   requestAnimationFrame(loop);
   const dt = Math.min(0.05, (now - last) / 1000);
@@ -316,6 +326,7 @@ function tick(dt) {
   if (panel.isOpen || turnMe.on || menu.isOpen) { idleT += dt; if (idleT > 0.25) { idleT = 0; draw(); } return; }
   idleT = 1;
   time += dt;
+  saveT += dt; if (saveT > 8) { saveT = 0; saveNow(); }
   keyWalk();
   daylight.paused = turnMe.on || game.paused;   // the play clock waits while the how-to waits
   daylight.update(dt);
