@@ -48,6 +48,7 @@ export class ParentPanel {
       <div class="row">
         <button class="wide" data-a="nextBeach">Skip to the next beach</button>
         <button class="wide" data-a="replayBeach">Start this beach again</button>
+        <button class="wide" data-a="replayTips">Show the tips again (starts this beach over)</button>
         <button class="wide" data-a="newSession">Start a new play session (sunrise)</button>
         <button class="wide done" data-a="close">Back to the beach</button>
       </div>

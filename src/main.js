@@ -125,6 +125,7 @@ const panel = new ParentPanel(store, {
   },
   nextBeach() { hud.fade(() => game.loadBeach(game.beach + 1)); },
   replayBeach() { hud.fade(() => game.loadBeach(game.beach)); },
+  replayTips() { game.replayTips(); hud.fade(() => game.loadBeach(game.beach)); },
   newSession() {
     daylight.reset(); daylight.sunrise = 0; daylight.sessionLength = store.data.minutes * 60;
     goodnight.hide(); started = false; game.running = false; game.d = 0.3; game.resetHowTo();
@@ -182,6 +183,7 @@ canvas.addEventListener('pointerdown', (e) => {
   const inCorner = [...ptrs.values()].filter((p) => p.x < 120 && p.y < 120).length;
   if (inCorner >= 2) { clearTimeout(cornerT); cornerT = setTimeout(() => panel.open(), 2000); return; }
   if (ptrs.size > 1 || panel.isOpen || turnMe.on) return;
+  if (game.tipFresh) { dragId = null; return; }   // a tip has just come up: let it be seen first
   const r = rayAt(e);
   // a tap on (or right next to) a gull shoos it, once the beaches have got to shooing
   if (game.canShoo) {
@@ -201,6 +203,7 @@ canvas.addEventListener('pointerdown', (e) => {
 canvas.addEventListener('pointermove', (e) => {
   if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (e.pointerId !== dragId) return;
+  if (game.paused) { dragId = null; return; }   // a tip came up mid-drag: the drag stops, a fresh tap answers it
   const now = performance.now();
   if (now - dragT < 120) return;
   dragT = now;
@@ -230,6 +233,7 @@ function keyWalk() {
   if (keys.has('arrowleft') || keys.has('a')) sx -= 1;
   if (keys.has('arrowright') || keys.has('d')) sx += 1;
   if (!sx && !sy) return;
+  if (game.tipFresh) return;
   // screen directions on the sand: up the screen is toward -x -z
   const dx = sx * Math.cos(AZ) - sy * Math.sin(AZ), dz = -sx * Math.sin(AZ) - sy * Math.cos(AZ);
   const l = Math.hypot(dx, dz);

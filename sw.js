@@ -1,5 +1,5 @@
 // Keeps MINE! playable offline once it has been opened from the website.
-const CACHE = 'mine-v8';
+const CACHE = 'mine-v9';
 const SFX = ['squawk-1', 'squawk-2', 'squawk-3', 'squawk-4', 'squawk-5', 'squawk-6', 'squawk-7', 'step-sand-1', 'step-sand-2', 'step-sand-3', 'step-sand-4', 'step-sand-5',
   'step-wood-1', 'step-wood-2', 'step-wood-3', 'step-wood-4', 'step-wood-5', 'waves', 'catch', 'beach-won', 'beach-lost', 'item-pop', 'tap',
   'umbrella-open', 'umbrella-fold', 'gate', 'bridge-thump'];

@@ -45,6 +45,7 @@ import { KID_SPEED } from './kid.js';
 
 // how much of the time lost by walking the shortest way (through mud) instead of the quick way is still forgiven,
 // beach by beach; Little mode never goes under LITTLE_SLACK
+const TIP_HOLD = 1.5;   // seconds a new tip stays up before a tap can answer it
 const SLACK = [1, 0.8, 0.65, 0.5, 0.4, 0.3], LAP_SLACK = 0.2, LITTLE_SLACK = 0.8;
 const LUCK = 0.1;   // the chance of an unlucky round in Big mode
 import { Coach } from './coach.js';
@@ -108,10 +109,14 @@ export class Game {
   }
   // true while a how-to stop waits for a tap on a gull
   get waitsForGull() { return !!this.tut.step && this.tut.step.id === 'shoo'; }
+  // a tip that has only just come up: taps and drags are ignored for a moment so it is always seen and read out,
+  // not wiped away by a finger that was already tapping or dragging when it appeared
+  get tipFresh() { return !!this.tut.step && this.tut.step.id !== 'walk' && (this.tut.shown || 0) < TIP_HOLD; }   // (the very first tip waits for the first touch)
   // always: a how-to stop for a new idea on a later beach (not only during First Beach's how-to)
   teach(id, target, always = false) {
     if (!(this.tut.active || always) || this.tut.done.has(id) || this.tut.step || (always && !this.running)) return false;
     this.tut.step = { id, target };
+    this.tut.shown = 0;
     this.coach.show(id, target);
     this.audio.tap();
     return true;
@@ -125,6 +130,8 @@ export class Game {
   }
   // a tap that walks the kid somewhere
   onWalk() { this.learned('walk', 'item', 'mine', 'walker', 'poop', 'blocker', 'castle', 'palm', 'lifeguard', 'pool', 'wind', 'mud', 'wade', 'boardwalk', 'dune', 'dive', 'diveShield'); }
+  // the grown-up panel: forget which tips have been seen, so the how-to and every first-time tip show again
+  replayTips() { this.tut.done.clear(); this.tut.step = null; this.coach.hide(); }
   resetHowTo() { this.tut.done.clear(); this.tut.step = null; this.coach.hide(); this.lap = 0; }
 
   get M() { return MODES[this.mode]; }
@@ -593,6 +600,7 @@ export class Game {
     return best;
   }
   flip(t) {
+    if (this.tipFresh) return;
     if (t.kind === 'gate' && this.kid && Math.hypot(this.kid.pos.x - t.x, this.kid.pos.z - t.z) < 0.6) return;
     if (this.waitsForGull || (this.waitsForToggle && t.kind !== this.wantToggle)) return;
     // a tip that waits for a walk also goes when the kid taps a bridge or gate (the item may be across it)
@@ -630,6 +638,7 @@ export class Game {
     if (this.tut.active && this.phase !== 'beachEnd' && !this.tut.round && !this.kid.moving) {
       this.teach('walk', () => new THREE.Vector3(this.kid.pos.x - 1.3, this.kid.pos.y, this.kid.pos.z - 1.3));
     }
+    if (this.tut.step) this.tut.shown = (this.tut.shown || 0) + dt;
     if (this.paused) return;            // everything holds still until the child does the thing
     this.clock = (this.clock || 0) + dt;
     // the kid steps round gulls standing on the sand
