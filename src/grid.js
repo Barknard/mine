@@ -28,18 +28,47 @@ export class Grid {
   cx(x) { return Math.floor((x - LO) / CELL); }
   wx(i) { return LO + (i + 0.5) * CELL; }
 
-  // works out which squares are open; call after loading a beach and whenever a bridge or gate finishes moving
+  // works out which squares are open; call after loading a beach and whenever a bridge or gate finishes moving.
+  // The sand, the water and the things on it are worked out once per beach (the slow part); a bridge or the gate
+  // moving only redoes the squares they cover, so lowering a bridge mid-race no longer stalls a frame.
   rebuild() {
     const w = this.world;
-    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) this.cost[j * N + i] = 1 / w.speedAt(this.wx(i), this.wx(j));
+    if (this.baseFor !== w.level) {
+      this.base = this.base || new Uint8Array(N * N);
+      this.baseCost = this.baseCost || new Float32Array(N * N);
+      for (let j = 0; j < N; j++) {
+        const z = this.wx(j);
+        for (let i = 0; i < N; i++) {
+          const x = this.wx(i), k = j * N + i;
+          this.base[k] = w.walkableBase(x, z) ? 1 : 0;
+          this.baseCost[k] = 1 / w.speedBase(x, z);
+        }
+      }
+      // the squares a bridge or the fence could ever change
+      this.touch = [];
+      const f = w.fence, bridges = w.toggles.filter((t) => t.kind === 'bridge');
+      for (let k = 0; k < N * N; k++) {
+        const x = this.wx(k % N), z = this.wx((k / N) | 0);
+        if (bridges.some((t) => w.onDeck(t, x, z, 0.05)) || (f && !w.passFence(x, z, true)) || (f && !w.passFence(x, z))) this.touch.push(k);
+      }
+      this.baseFor = w.level;
+    }
+    this.cost.set(this.baseCost);
+    this.open.set(this.base); this.best.set(this.base);
+    for (const k of this.touch) {
+      const x = this.wx(k % N), z = this.wx((k / N) | 0);
+      const deck = w.onBridge(x, z), deckAll = w.onBridge(x, z, true);
+      this.open[k] = deck || (this.base[k] && w.passFence(x, z)) ? 1 : 0;
+      this.best[k] = deckAll || (this.base[k] && w.passFence(x, z, true)) ? 1 : 0;
+      for (const t of w.toggles) if (t.kind === 'bridge' && t.v > 0.98 && w.onDeck(t, x, z, 0)) { this.cost[k] = 1; break; }
+    }
     let minC = 1; for (let k = 0; k < this.cost.length; k++) if (this.cost[k] < minC) minC = this.cost[k];
     this.minC = minC;
-    this.fill(this.open);
-    // the best case: lower every bridge and open every gate for a moment, measure, and put them back
-    const saved = [];
-    for (const t of this.world.toggles) if (t.kind === 'bridge' || t.kind === 'gate') { saved.push([t, t.v]); t.v = 1; }
-    this.fill(this.best);
-    for (const [t, v] of saved) t.v = v;
+  }
+  // take the slow part from a grid that has already worked it out for this very beach (the level maker's)
+  adopt(o) {
+    if (!o || o.baseFor !== this.world.level) return;
+    this.base = new Uint8Array(o.base); this.baseCost = new Float32Array(o.baseCost); this.touch = o.touch; this.baseFor = o.baseFor;
   }
   fill(arr) {
     const w = this.world;

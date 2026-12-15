@@ -11,6 +11,8 @@ import { Hud, Fx } from './hud.js';
 import { Daylight } from './daylight.js';
 import { Goodnight } from './goodnight.js';
 import { Store, ParentPanel } from './parent.js';
+import { Saves } from './save.js';
+import { Menu } from './menu.js';
 import { TurnMe } from './rotate.js';
 import { FullScreen } from './fullscreen.js';
 import { LEVELS } from './levels.js';
@@ -56,7 +58,20 @@ const game = new Game({ scene, world, grid, kid, audio, hud, fx });
 const trail = new Trail(scene, world);
 game.setMode(store.data.mode);
 step(0.85);
-game.loadBeach(0);
+// saved games: the beach behind the main screen is the one Load carries on from (or level 1 when there is no save)
+const saves = new Saves();
+function applySave(s) {
+  if (!s) { game.newRun(); return 0; }
+  game.run = s.run; game.d = s.d; game.assist = s.assist || 0;
+  game.tut.done = new Set(s.tips); game.tut.step = null;
+  return s.n;
+}
+function saveNow() {
+  if (!game.running) return;   // nothing is saved until a game is started from the main screen
+  saves.put(game.mode, { n: game.n, run: game.run, d: game.d, assist: game.assist, tips: game.tut.done });
+}
+game.onLevel = saveNow;
+game.loadBeach(applySave(saves.get(store.data.mode)));
 step(0.95);
 
 // ---------------- camera: the whole beach, with room at the top for the gulls waiting over the sea
@@ -115,25 +130,54 @@ new FullScreen();
 let started = false;
 function startPlay() {
   audio.unlock();
-  if (!started) { started = true; daylight.start(); game.running = true; }
+  if (!started) { started = true; daylight.start(); }
+  game.running = true;
 }
+// the main screen
+function switchMode(m) {
+  if (m === game.mode && store.data.mode === m) return;
+  saveNow();
+  store.data.mode = m; store.save(); panel.refresh();
+  game.setMode(m);
+  const n = applySave(saves.get(m));
+  hud.fade(() => game.loadBeach(n));
+}
+const menu = new Menu({
+  mode: () => game.mode,
+  saved: (m) => saves.get(m),
+  setMode: switchMode,
+  newGame() {
+    audio.unlock();
+    hud.fade(() => { game.newRun(); startPlay(); game.loadBeach(0); });
+  },
+  load() {
+    audio.unlock();
+    const s = saves.get(game.mode);
+    if (!s) return;
+    if (s.n === game.n && s.run === game.run) { startPlay(); return; }   // the saved level is already the one on screen
+    hud.fade(() => { const n = applySave(s); startPlay(); game.loadBeach(n); });
+  },
+});
+menu.open();
 const panel = new ParentPanel(store, {
   setting(k, v) {
     if (k === 'minutes') daylight.sessionLength = v * 60;
     if (k === 'volume') audio.setVolume(v);
-    if (k === 'mode') { game.setMode(v); game.d = 0.3; }
+    if (k === 'mode') { const was = game.mode; store.data.mode = was; if (v !== was) { switchMode(v); menu.open(); } }
   },
-  nextBeach() { hud.fade(() => game.loadBeach(game.beach + 1)); },
-  replayBeach() { hud.fade(() => game.loadBeach(game.beach)); },
-  replayTips() { game.replayTips(); hud.fade(() => game.loadBeach(game.beach)); },
+  mainScreen() { menu.open(); },
+  nextBeach() { hud.fade(() => game.loadBeach(game.n + 1)); },
+  replayBeach() { hud.fade(() => game.loadBeach(game.n)); },
+  replayTips() { game.replayTips(); hud.fade(() => game.loadBeach(game.n)); },
   newSession() {
     daylight.reset(); daylight.sunrise = 0; daylight.sessionLength = store.data.minutes * 60;
-    goodnight.hide(); started = false; game.running = false; game.d = 0.3; game.resetHowTo();
-    hud.fade(() => game.loadBeach(0));
+    goodnight.hide(); started = false; game.running = false;
+    menu.open();
   },
   info() {
-    const d = game.debug;
-    return `Beach ${game.beach + 1} of ${LEVELS.length}${game.lap ? ` (round ${game.lap + 1})` : ''}: ${game.level.name}. ${game.gulls.length} gulls. Difficulty ${game.d.toFixed(2)}.` +
+    const d = game.debug, c = game.level.check;
+    return `Level ${game.n + 1}: ${game.level.name}${game.n < LEVELS.length ? ` (hand-made beach ${game.n + 1} of ${LEVELS.length})` : ''}. ${game.gulls.length} gulls. Difficulty ${game.d.toFixed(2)}.` +
+      (c ? `\nMade up by the game: ${c.fails.length ? 'missed ' + c.fails.join(', ') : 'passed all 10 design checks'} (hardness ${c.hard}, wanted ${c.band[0]} to ${c.band[1]}; ${c.tries} ${c.tries === 1 ? 'try' : 'tries'}).` : '') +
       (d ? `\nLast item: kid about ${d.kidETA}s, gulls about ${d.gullETA}s, gull head start ${d.D}s.` : '');
   },
 });
@@ -222,6 +266,7 @@ const keys = new Set();
 window.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (k === 'p') { panel.isOpen ? panel.close() : panel.open(); return; }
+  if (menu.isOpen || panel.isOpen) return;
   if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 'a', 's', 'd'].includes(k)) { keys.add(k); startPlay(); e.preventDefault(); }
 });
 window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
@@ -242,12 +287,12 @@ function keyWalk() {
 
 // ---------------- loop
 let last = performance.now(), time = 0, frameAvg = 16, slowFrames = 0, endShown = false;
-document.addEventListener('visibilitychange', () => { if (document.hidden) audio.suspend(); else { audio.resume(); last = performance.now(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { audio.suspend(); saveNow(); } else { audio.resume(); last = performance.now(); } });
 function loop(now) {
   requestAnimationFrame(loop);
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  if (panel.isOpen || turnMe.on) { draw(); return; }
+  if (panel.isOpen || turnMe.on || menu.isOpen) { draw(); return; }
   time += dt;
   keyWalk();
   daylight.paused = turnMe.on || game.paused;   // the play clock waits while the how-to waits
@@ -317,4 +362,4 @@ try {
   }
 } catch (e) { /* fine without it */ }
 
-window.mine = { game, world, grid, kid, audio, daylight, camera, store };
+window.mine = { game, world, grid, kid, audio, daylight, camera, store, saves, menu };

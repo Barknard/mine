@@ -40,6 +40,8 @@ import * as THREE from 'three';
 import { itemModel, ITEM_SHAPE_COUNT } from './models.js';
 import { LEVELS, tierFor, EXTRA_GULLS } from './levels.js';
 import { vary } from './vary.js';
+import { makeLevel, HANDMADE } from './levelgen.js';
+import { Prefetch } from './prefetch.js';
 import { World } from './world.js';
 import { Poop } from './poop.js';
 import { Gull } from './gulls.js';
@@ -50,7 +52,7 @@ import { KID_SPEED } from './kid.js';
 const TIP_HOLD = 1.5;   // seconds a new tip stays up before a tap can answer it
 // (Big mode stops forgiving the slow way much sooner: by Umbrellas you need the quick way)
 const SLACK = [1, 0.8, 0.65, 0.5, 0.4, 0.3], LAP_SLACK = 0.2, LITTLE_SLACK = 0.8;
-const BIG_SLACK = [1, 0.55, 0.35, 0.2, 0.1, 0.05], BIG_LAP_SLACK = 0;
+const BIG_SLACK = [1, 0.55, 0.35, 0.2, 0.1, 0.05];
 const LUCK = 0.1;   // the chance of an unlucky round in Big mode
 import { Coach } from './coach.js';
 
@@ -66,7 +68,11 @@ export class Game {
     this.scene = scene; this.world = world; this.grid = grid; this.kid = kid; this.audio = audio; this.hud = hud; this.fx = fx;
     this.mode = 'little';
     this.d = 0.3;                // how tricky the gulls are, 0..1
-    this.beach = 0;
+    this.beach = 0;              // which hand-made beach (the last one for a made-up level)
+    this.n = 0;                  // the level number, from 0 (shown as n + 1)
+    this.run = 1;                // the seed of this game's made-up levels (kept in the save)
+    this.visit = 0;              // how many times in a row this level has been loaded (a lost beach comes back new)
+    this.onLevel = null;         // called with each new level (the save)
     this.gulls = [];
     this.item = { m: null, pos: new THREE.Vector3(), state: 'none', t: 0, shape: 0 };
     this.kidScore = 0; this.streak = 0;
@@ -79,8 +85,7 @@ export class Game {
     this.coach = new Coach();
     this.tut = { active: false, done: new Set(), step: null, round: 0 };
     this.poop = new Poop(scene, world, audio, fx);
-    this.lap = 0;
-    this.tier = tierFor(0, 0);
+    this.tier = tierFor(0);
     this.assist = 0;             // extra head start (seconds) after beaches lost even at the easiest
   }
 
@@ -138,23 +143,37 @@ export class Game {
   onWalk() { this.learned('walk', 'item', 'mine', 'walker', 'poop', 'blocker', 'castle', 'palm', 'lifeguard', 'pool', 'wind', 'mud', 'wade', 'boardwalk', 'dune', 'dive', 'diveShield'); }
   // the grown-up panel: forget which tips have been seen, so the how-to and every first-time tip show again
   replayTips() { this.tut.done.clear(); this.tut.step = null; this.coach.hide(); }
-  resetHowTo() { this.tut.done.clear(); this.tut.step = null; this.coach.hide(); this.lap = 0; }
+  resetHowTo() { this.tut.done.clear(); this.tut.step = null; this.coach.hide(); }
 
   get M() { return MODES[this.mode]; }
   get level() { return this.L || LEVELS[this.beach]; }
 
   setMode(m) { if (MODES[m]) { this.mode = m; } }
 
-  loadBeach(i) {
-    if (i >= LEVELS.length) this.lap += Math.floor(i / LEVELS.length);   // all six done: round again, tougher
-    this.beach = ((i % LEVELS.length) + LEVELS.length) % LEVELS.length;
-    const howTo = this.beach === 0 && !this.lap && ['walk', 'item', 'mine', 'umbrella', 'walker'].some((id) => !this.tut.done.has(id));
-    // a fresh version of the beach every time it loads (see vary.js)
-    const L = this.L = vary(LEVELS[this.beach], { beach: this.beach, lap: this.lap, little: this.mode === 'little', teaching: howTo,
-      coast: (x, z, m) => World.prototype.coast.call({ flip: m }, x, z) });
-    this.tier = tierFor(this.beach, this.lap, this.mode === 'big');
+  // a fresh game: a new seed for the made-up levels, and First Beach's how-to again
+  newRun(seed = Math.floor(Math.random() * 2 ** 31)) { this.run = seed >>> 0 || 1; this.d = 0.3; this.assist = 0; this.resetHowTo(); this.L = null; }
+
+  // level n: one of the six hand-made beaches, shuffled (vary.js), or after them a made-up one (levelgen.js)
+  loadBeach(n) {
+    n = Math.max(0, Math.floor(n));
+    this.visit = n === this.n && this.L ? this.visit + 1 : 0;
+    this.n = n;
+    this.beach = Math.min(n, LEVELS.length - 1);
+    const little = this.mode === 'little';
+    const howTo = n === 0 && ['walk', 'item', 'mine', 'umbrella', 'walker'].some((id) => !this.tut.done.has(id));
+    let L, made = null;
+    if (n < HANDMADE) {
+      // a fresh version of the beach every time it loads (see vary.js)
+      L = vary(LEVELS[n], { beach: n, lap: 0, little, teaching: howTo, coast: (x, z, m) => World.prototype.coast.call({ flip: m }, x, z) });
+    } else {
+      made = (this.pre && this.pre.take(n, this.run, this.visit, little)) || makeLevel(n, { run: this.run, visit: this.visit, little });
+      L = made.L;
+    }
+    this.L = L; this.made = made;
+    this.tier = tierFor(n, !little);
     this.poop.clear();
     this.world.load(L);
+    if (made) this.grid.adopt(made.grid);   // the level maker already worked out the sand when it checked the beach
     this.grid.rebuild();
     this.kid.place(L.kid.x, L.kid.z);
     for (const g of this.gulls) g.dispose(this.scene);
@@ -167,10 +186,20 @@ export class Game {
     this.tut.round = 0;
     this.clearItem();
     this.kidScore = 0; this.streak = 0;
-    this.hud.score(0, 0); this.hud.beach(this.beach, LEVELS.length);
+    this.hud.score(0, 0); this.hud.level(n + 1);
     this.audio.setWind(!!L.wind);
     this.makeHints();
     this.phase = 'after'; this.wait = 1.2;
+    if (this.onLevel) this.onLevel(n);
+    this.prefetch();
+  }
+  // start working out the beaches that may come next: the next level, and this one again in case the gulls win it
+  prefetch() {
+    if (this.pre === undefined) this.pre = typeof Worker === 'undefined' ? null : new Prefetch();
+    if (!this.pre) return;
+    const little = this.mode === 'little';
+    if (this.n + 1 >= HANDMADE) this.pre.ask(this.n + 1, this.run, 0, little);
+    if (this.n >= HANDMADE) this.pre.ask(this.n, this.run, this.visit + 1, little);
   }
 
   // ---------------------------------------------------------------- the item
@@ -240,7 +269,8 @@ export class Game {
   get slack() {
     if (this.tut.active) return 1;
     const big = this.mode === 'big';
-    let s = this.lap ? (big ? BIG_LAP_SLACK : LAP_SLACK) : (big ? BIG_SLACK : SLACK)[this.beach];
+    // made-up levels: Big forgives a little of the slow way at first, then none from level 19; Little the usual
+    let s = this.n < HANDMADE ? (big ? BIG_SLACK : SLACK)[this.n] : (big ? Math.max(0, 0.15 - 0.0125 * (this.n - HANDMADE + 1)) : LAP_SLACK);
     if (!big) s = Math.max(s, LITTLE_SLACK);
     if (this.streak === 2) s = Math.min(1, s + (big ? 0.15 : 0.3));     // two lost in a row: forgive more before the third
     return s;
@@ -774,7 +804,7 @@ export class Game {
           // given back as the child starts winning beaches again
           this.assist = k === 'lost' ? Math.min(3, this.assist + 0.7) : Math.max(0, this.assist - 0.7);
           this.phase = 'beachEnd';
-          this.hud.fade(() => this.loadBeach(k === 'won' ? this.beach + 1 : this.beach));
+          this.hud.fade(() => this.loadBeach(k === 'won' ? this.n + 1 : this.n));
         } else if (!playing || ending) this.phase = 'over';
         else {
           for (const g of this.gulls) if (g.state === 'block') g.goHome();   // no item: nothing to stand in the way of

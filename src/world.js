@@ -113,15 +113,8 @@ export class World {
   }
   // how fast the kid walks here (1 on plain sand), easing across the edges between kinds of ground
   speedAt(x, z) {
-    const L = this.level;
-    if (!L) return 1;
     for (const t of this.toggles) if (t.kind === 'bridge' && t.v > 0.98 && this.onDeck(t, x, z, 0)) return 1;
-    if (L.walks && this.onWalk(x, z)) return GROUND_SPEED.wood;
-    let s = 1;
-    if (L.shallows) s = Math.min(s, GROUND_SPEED.water + (1 - GROUND_SPEED.water) * smooth(0.85, 1.12, this.patch(L.shallows, x, z)));
-    if (L.mud) s = Math.min(s, GROUND_SPEED.mud + (1 - GROUND_SPEED.mud) * smooth(0.9, 1.08, this.patch(L.mud, x, z)));
-    if (L.soft) s = Math.min(s, GROUND_SPEED.soft + (1 - GROUND_SPEED.soft) * smooth(0.8, 1.05, this.patch(L.soft, x, z)));
-    return s;
+    return this.speedBase(x, z);
   }
   // the ground a walker stands on: the bridge deck counts when it is down
   groundAt(x, z) {
@@ -146,27 +139,47 @@ export class World {
   }
   inside(x, z, m = 0) { return this.coast(x, z) > m; }
 
-  // can the kid stand at (x, z)? (with the kid's own size taken into account)
+  // can the kid stand at (x, z)? (with the kid's own size taken into account). In three parts, so the path grid can
+  // work out the slow part (sand, water, things) once per beach and only redo the cheap part (bridges and the gate)
+  // when one of them moves.
   walkable(x, z) {
-    for (const t of this.toggles) {
-      if (t.kind === 'bridge' && t.v > 0.98 && this.onDeck(t, x, z, -0.12)) return true;
-    }
+    if (this.onBridge(x, z)) return true;
+    return this.walkableBase(x, z) && this.passFence(x, z);
+  }
+  // on a lowered bridge's deck
+  onBridge(x, z, all = false) {
+    for (const t of this.toggles) if (t.kind === 'bridge' && (all || t.v > 0.98) && this.onDeck(t, x, z, -0.12)) return true;
+    return false;
+  }
+  // the island, the water and the things on the sand (none of which ever move)
+  walkableBase(x, z) {
     if (this.coast(x, z) < 0.25) return false;
     const r = KID_R * 0.7, L = this.level;
     const wet = (px, pz, lim) => this.heightAt(px, pz) < lim && !(L.shallows && this.wading(px, pz));
     if (!(L.walks && this.onWalk(x, z, -0.1)) &&
       (wet(x, z, 0.045) || wet(x + r, z, 0.03) || wet(x - r, z, 0.03) || wet(x, z + r, 0.03) || wet(x, z - r, 0.03))) return false;
     for (const b of this.kidBlocks) if ((x - b.x) ** 2 + (z - b.z) ** 2 < (b.r + KID_R) ** 2) return false;
-    const f = this.fence;
-    if (f) {
-      const s = segDist(x, z, f.a[0], f.a[1], f.b[0], f.b[1]);
-      if (s.d < 0.1 + KID_R) {
-        const g = this.gate;
-        const inGap = Math.abs(s.t - f.gate) * f.len < f.gw / 2 - 0.12 - KID_R * 0.4;
-        if (!(inGap && g.v > 0.9)) return false;
-      }
-    }
     return true;
+  }
+  // not stopped by the fence (open: count the gate as open)
+  passFence(x, z, open = false) {
+    const f = this.fence;
+    if (!f) return true;
+    const s = segDist(x, z, f.a[0], f.a[1], f.b[0], f.b[1]);
+    if (s.d >= 0.1 + KID_R) return true;
+    const inGap = Math.abs(s.t - f.gate) * f.len < f.gw / 2 - 0.12 - KID_R * 0.4;
+    return inGap && (open || this.gate.v > 0.9);
+  }
+  // how fast the kid walks here, leaving out the bridges
+  speedBase(x, z) {
+    const L = this.level;
+    if (!L) return 1;
+    if (L.walks && this.onWalk(x, z)) return GROUND_SPEED.wood;
+    let s = 1;
+    if (L.shallows) s = Math.min(s, GROUND_SPEED.water + (1 - GROUND_SPEED.water) * smooth(0.85, 1.12, this.patch(L.shallows, x, z)));
+    if (L.mud) s = Math.min(s, GROUND_SPEED.mud + (1 - GROUND_SPEED.mud) * smooth(0.9, 1.08, this.patch(L.mud, x, z)));
+    if (L.soft) s = Math.min(s, GROUND_SPEED.soft + (1 - GROUND_SPEED.soft) * smooth(0.8, 1.05, this.patch(L.soft, x, z)));
+    return s;
   }
 
   // ---------------------------------------------------------------- building a level
@@ -230,27 +243,63 @@ export class World {
     }
   }
 
+  // how big a thing is to the kid's feet (the circle it walks round), by kind
+  static footprint(th) {
+    switch (th.t) {
+      case 'rock': return th.r * 0.95;
+      case 'castle': return 0.48;
+      case 'palm': return 0.2;
+      case 'lifeguard': return 0.7;
+      case 'umbrella': return 0.08;
+      case 'deco': return th.k === 'bucket' ? 0.18 : 0;
+      default: return 0;
+    }
+  }
+  // where a bridge sits: across the stream, hinged on the kid's (near) bank
+  bridgeAt(th) {
+    const s = this.streamDist(th.x, th.z);
+    const p = this.level.stream.pts, i = s.i;
+    let tx = p[i + 1][0] - p[i][0], tz = p[i + 1][1] - p[i][1];
+    const tl = Math.hypot(tx, tz); tx /= tl; tz /= tl;
+    let nx = -tz, nz = tx;
+    if (nx + nz > 0) { nx = -nx; nz = -nz; }   // point toward the far side
+    const len = th.len || 2.6, width = 1.0;
+    const hx = s.x - nx * len / 2, hz = s.z - nz * len / 2;
+    const by = Math.max(this.heightAt(hx, hz), this.heightAt(hx + nx * len, hz + nz * len), 0.06) - 0.02;
+    return { kind: 'bridge', x: hx, z: hz, y: by, dir: [nx, nz], len, width, on: !!th.down, v: th.down ? 1 : 0, tapR: 1.4, tapY: 0.3, tapX: s.x, tapZ: s.z };
+  }
+  // the fence line and where its gate is
+  fenceAt(f) {
+    const [ax, az] = f.a, [bx, bz] = f.b;
+    const len = Math.hypot(bx - ax, bz - az), dx = (bx - ax) / len, dz = (bz - az) / len;
+    this.fence = { a: f.a, b: f.b, gate: f.gate, gw: f.gw, len };
+    const gx = ax + dx * f.gate * len, gz = az + dz * f.gate * len;
+    this.gate = { kind: 'gate', x: gx, z: gz, y: this.heightAt(gx, gz), on: false, v: 0, tapR: 1.1, tapY: 0.4 };
+    this.toggles.push(this.gate);
+    return { len, dx, dz, ang: Math.atan2(-dz, dx) };
+  }
+
   addThing(th) {
     const y = this.heightAt(th.x, th.z);
+    const r = World.footprint(th);
+    if (r) this.kidBlocks.push({ x: th.x, z: th.z, r });
     let o = null;
     switch (th.t) {
-      case 'rock': o = rockModel(th.r, Math.round(th.x * 7 + th.z * 3)); this.kidBlocks.push({ x: th.x, z: th.z, r: th.r * 0.95 }); break;
-      case 'castle': o = castleModel(); o.rotation.y = Math.atan2(1, 1); this.kidBlocks.push({ x: th.x, z: th.z, r: 0.48 }); break;
+      case 'rock': o = rockModel(th.r, Math.round(th.x * 7 + th.z * 3)); break;
+      case 'castle': o = castleModel(); o.rotation.y = Math.atan2(1, 1); break;
       case 'palm': {
         o = palmModel(th.seed || 0);
         const a = (th.seed || 0) * 1.7 + 0.8; o.rotation.y = a;
-        this.kidBlocks.push({ x: th.x, z: th.z, r: 0.2 });
         // the top leans over: x in the palm's own frame is sin(1.2) * lean * 2.4
         const lean = 0.18 + ((th.seed || 0) % 3) * 0.06, off = Math.sin(1.2) * lean * 2.4;
         const cx = th.x + Math.cos(a) * off, cz = th.z - Math.sin(a) * off;
         this.gullBlocks.push({ x: cx, z: cz, r: 1.15, h: 3.4, on: () => true });
         break;
       }
-      case 'lifeguard': o = lifeguardModel(); o.rotation.y = Math.PI / 4; this.kidBlocks.push({ x: th.x, z: th.z, r: 0.7 }); this.gullBlocks.push({ x: th.x, z: th.z, r: 0.9, h: 3.5, on: () => true }); break;
-      case 'deco': o = decoModel(th.k, th.x * 3 + th.z); if (th.k === 'bucket') this.kidBlocks.push({ x: th.x, z: th.z, r: 0.18 }); break;
+      case 'lifeguard': o = lifeguardModel(); o.rotation.y = Math.PI / 4; this.gullBlocks.push({ x: th.x, z: th.z, r: 0.9, h: 3.5, on: () => true }); break;
+      case 'deco': o = decoModel(th.k, th.x * 3 + th.z); break;
       case 'umbrella': {
         const u = umbrellaModel(th.c || 0); o = u.root;
-        this.kidBlocks.push({ x: th.x, z: th.z, r: 0.08 });
         const t = { kind: 'umbrella', x: th.x, z: th.z, y, obj: u, on: !!th.open, v: th.open ? 1 : 0, tapR: 1.1, tapY: 1.6 };
         u.set(t.v);
         this.toggles.push(t);
@@ -258,23 +307,12 @@ export class World {
         break;
       }
       case 'bridge': {
-        // the deck runs across the stream, hinged on the kid's (near) bank
-        const s = this.streamDist(th.x, th.z);
-        const p = this.level.stream.pts, i = s.i;
-        let tx = p[i + 1][0] - p[i][0], tz = p[i + 1][1] - p[i][1];
-        const tl = Math.hypot(tx, tz); tx /= tl; tz /= tl;
-        let nx = -tz, nz = tx;
-        if (nx + nz > 0) { nx = -nx; nz = -nz; }   // point toward the far side
-        const len = th.len || 2.6, width = 1.0;
-        const hx = s.x - nx * len / 2, hz = s.z - nz * len / 2;
-        const b = bridgeModel(len, width);
+        const t = this.bridgeAt(th);
+        const b = bridgeModel(t.len, t.width);
+        t.obj = b;
         o = b.root;
-        o.position.set(hx, 0, hz);
-        o.rotation.y = Math.atan2(nx, nz);
-        const by = Math.max(this.heightAt(hx, hz), this.heightAt(hx + nx * len, hz + nz * len), 0.06) - 0.02;
-        o.position.y = by;
-        const t = { kind: 'bridge', x: hx, z: hz, y: by, dir: [nx, nz], len, width, obj: b, on: !!th.down, v: th.down ? 1 : 0, tapR: 1.4, tapY: 0.3,
-          tapX: s.x, tapZ: s.z };
+        o.position.set(t.x, t.y, t.z);
+        o.rotation.y = Math.atan2(t.dir[0], t.dir[1]);
         b.set(t.v);
         this.toggles.push(t);
         this.group.add(o);
@@ -287,10 +325,8 @@ export class World {
   }
 
   addFence(f) {
-    const [ax, az] = f.a, [bx, bz] = f.b;
-    const len = Math.hypot(bx - ax, bz - az), dx = (bx - ax) / len, dz = (bz - az) / len;
-    const ang = Math.atan2(-dz, dx);
-    this.fence = { a: f.a, b: f.b, gate: f.gate, gw: f.gw, len };
+    const [ax, az] = f.a;
+    const { len, dx, dz, ang } = this.fenceAt(f);
     const g0 = f.gate * len - f.gw / 2, g1 = f.gate * len + f.gw / 2;
     for (const [s0, s1] of [[0, g0], [g1, len]]) {
       if (s1 - s0 < 0.2) continue;
@@ -300,15 +336,11 @@ export class World {
       part.rotation.y = ang;
       this.group.add(part);
     }
-    const gm = gateModel(f.gw);
-    const gx = ax + dx * f.gate * len, gz = az + dz * f.gate * len;
-    gm.root.position.set(gx, this.heightAt(gx, gz), gz);
+    const t = this.gate, gm = t.obj = gateModel(f.gw);
+    gm.root.position.set(t.x, t.y, t.z);
     gm.root.rotation.y = ang;
     this.group.add(gm.root);
-    const t = { kind: 'gate', x: gx, z: gz, y: this.heightAt(gx, gz), obj: gm, on: false, v: 0, tapR: 1.1, tapY: 0.4 };
     gm.set(0);
-    this.toggles.push(t);
-    this.gate = t;
   }
 
   // a boardwalk: planks every 0.24 along its line, each at the height of the sand (or water) under it
@@ -505,4 +537,19 @@ function mergeSimple(list) {
   out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   out.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
   return out;
+}
+
+// The parts of a beach that matter for walking, with nothing to draw: the level maker checks a new beach with this
+// (and a Grid of its own) before the real one is built.
+export function planWorld(level) {
+  const w = Object.create(World.prototype);
+  w.level = level; w.flip = !!level.mirrored;
+  w.toggles = []; w.kidBlocks = []; w.gullBlocks = []; w.fence = null; w.gate = null;
+  for (const th of level.things) {
+    const r = World.footprint(th);
+    if (r) w.kidBlocks.push({ x: th.x, z: th.z, r });
+    if (th.t === 'bridge') w.toggles.push(w.bridgeAt(th));
+  }
+  if (level.fence) w.fenceAt(level.fence);
+  return w;
 }

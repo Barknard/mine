@@ -125,7 +125,7 @@ export const LEVELS = [
 
 // ---------------------------------------------------------------- the climb
 // The gulls get tougher beach by beach, and the kid gets a new trick to answer each new gull trick. Each beach is a
-// tier; after Windy Day the six beaches come round again one tier up (more gulls, a little faster, more poop).
+// tier; after Windy Day come made-up levels (levelgen.js), each a step tougher (more poop, a little faster...).
 //   gulls  how many gulls there are (extra ones start in EXTRA_GULLS)
 //   speed  how much faster they fly and walk
 //   poop   drops a minute for each gull (0: none yet)
@@ -153,16 +153,17 @@ export const BIG_TIERS = [
   { gulls: 5, speed: 1.28, poop: 7, aim: 0.65, block: 0.6, shoo: true, dive: 0.55 },   // Garden Gate
   { gulls: 6, speed: 1.35, poop: 8, aim: 0.75, block: 0.7, shoo: true, dive: 0.6 },    // Windy Day
 ];
-export function tierFor(beach, lap, big = false) {
+// level n (0-based): the six hand-made beaches use the lists above; every made-up level after them (see levelgen.js)
+// is a small step tougher than the one before, until it levels off at about level 27 (Big) or 26 (Little)
+export function tierFor(n, big = false) {
+  if (n < LEVELS.length) return { ...(big ? BIG_TIERS : TIERS)[n], n };
+  const k = n - LEVELS.length + 1;   // 1 at level 7
   if (big) {
-    if (!lap) return { ...BIG_TIERS[beach], n: beach };
-    return { gulls: 6, speed: Math.min(1.6, 1.35 + 0.08 * lap), poop: Math.min(11, 8 + lap), aim: Math.min(0.9, 0.75 + 0.08 * lap),
-      block: Math.min(0.85, 0.7 + 0.08 * lap), shoo: true, dive: Math.min(0.75, 0.6 + 0.06 * lap), n: beach + 6 * lap };
+    return { gulls: 6, speed: Math.min(1.6, 1.35 + 0.0125 * k), poop: Math.min(11, 8 + Math.floor(k / 4)), aim: Math.min(0.9, 0.75 + 0.0075 * k),
+      block: Math.min(0.85, 0.7 + 0.0075 * k), shoo: true, dive: Math.min(0.75, 0.6 + 0.0075 * k), n };
   }
-  if (!lap) return { ...TIERS[beach], n: beach };
-  // the second time round and after: everything on, a step up each lap
-  return { gulls: Math.min(6, 5 + lap), speed: Math.min(1.3, 1.15 + 0.05 * lap), poop: Math.min(9, 6 + lap),
-    aim: Math.min(0.8, 0.6 + 0.1 * lap), block: Math.min(0.8, 0.6 + 0.1 * lap), shoo: true, dive: Math.min(0.6, 0.45 + 0.05 * lap), n: beach + 6 * lap };
+  return { gulls: k >= 6 ? 6 : 5, speed: Math.min(1.3, 1.15 + 0.0075 * k), poop: Math.min(9, 6 + Math.floor(k / 5)), aim: Math.min(0.8, 0.6 + 0.01 * k),
+    block: Math.min(0.8, 0.6 + 0.01 * k), shoo: true, dive: Math.min(0.6, 0.45 + 0.0075 * k), n };
 }
 // where extra gulls first appear (they roam off anywhere from there), out over the water at the top of the screen
 export const EXTRA_GULLS = [{ x: -7.0, z: -3.0 }, { x: -3.0, z: -7.0 }, { x: -6.6, z: -6.6 }];

@@ -32,16 +32,16 @@ function lineDist(x, z, pts) {
 }
 
 // a fresh copy of level L. coast(x, z) is the island's edge test for the (possibly mirrored) island: > 0 is land.
-export function vary(L, { beach, lap = 0, little = false, teaching = false, coast }) {
-  if (teaching) return { ...L, mirrored: false };
-  const mirror = Math.random() < 0.5;
+// the whole beach flipped left to right (the camera looks down the diagonal, so a mirror swaps x and z). alts: move
+// the blobs that mudAlt / shallowsAlt name (half the time, when called from vary)
+export function mirrorLevel(L, mirror = true, useAlt = false) {
   const P = mirror ? (p) => ({ ...p, x: p.z, z: p.x }) : (p) => ({ ...p });
   const pt = mirror ? (q) => [q[1], q[0]] : (q) => [q[0], q[1]];
   // an ellipse turned by a: mirrored, its long side points the other way round
   const blob = (b) => ({ ...P(b), a: mirror ? Math.PI / 2 - (b.a || 0) : (b.a || 0) });
-  const V = {
+  return {
     ...L,
-    mirrored: mirror,
+    mirrored: mirror !== !!L.mirrored,
     kid: P(L.kid),
     gulls: L.gulls.map(P),
     things: L.things.map(P),
@@ -49,11 +49,18 @@ export function vary(L, { beach, lap = 0, little = false, teaching = false, coas
     pools: L.pools && L.pools.map(P),
     fence: L.fence && { ...L.fence, a: pt(L.fence.a), b: pt(L.fence.b) },
     walks: L.walks && L.walks.map((w) => ({ ...w, pts: w.pts.map(pt) })),
-    shallows: L.shallows && alt(L.shallows, L.shallowsAlt).map(blob),
-    mud: L.mud && alt(L.mud, L.mudAlt).map(blob),
+    shallows: L.shallows && (useAlt ? alt(L.shallows, L.shallowsAlt) : L.shallows).map(blob),
+    mud: L.mud && (useAlt ? alt(L.mud, L.mudAlt) : L.mud).map(blob),
     soft: L.soft && L.soft.map(blob),
     wind: L.wind && (mirror ? { ...L.wind, x: L.wind.z, z: L.wind.x } : { ...L.wind }),
+    spawn: L.spawn && mirror && L.spawn.prefer ? { ...L.spawn, prefer: ((f) => (x, z) => f(z, x))(L.spawn.prefer) } : L.spawn,
   };
+}
+
+// a fresh copy of level L. coast(x, z) is the island's edge test for the (possibly mirrored) island: > 0 is land.
+export function vary(L, { beach, lap = 0, little = false, teaching = false, coast }) {
+  if (teaching) return { ...L, mirrored: false };
+  const V = mirrorLevel(L, Math.random() < 0.5, true);
   const kid = V.kid;
   const nearWater = (x, z, pad) => (V.stream && lineDist(x, z, V.stream.pts) < V.stream.w + pad) ||
     (V.pools || []).some((p) => Math.hypot((x - p.x) / (p.rx + pad), (z - p.z) / (p.rz + pad)) < 1);

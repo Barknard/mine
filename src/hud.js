@@ -1,5 +1,5 @@
-// What is on screen besides the beach: the score at the top (no words or numbers, the twins can't read yet), the
-// beach dots, a soft fade between beaches, and a few little effects in the world (the ring where the item pops up and
+// What is on screen besides the beach: the score at the top (no words, the twins can't read yet), the level number
+// in a round badge beside it (it pops up when a new level starts), a soft fade between beaches, and a few little effects in the world (the ring where the item pops up and
 // the confetti when someone catches it).
 import * as THREE from 'three';
 
@@ -19,36 +19,44 @@ const CSS = `
 #hud .slot.gull.on{background:#ffe2d6;border:3px solid #e94b3c}
 #hud .slot.gull svg{width:26px;height:26px}
 #hud .mid{width:3px;height:34px;background:#2a2118;border-radius:2px;opacity:.25}
-#dots{position:fixed;top:calc(env(safe-area-inset-top,0px) + 66px);left:50%;transform:translateX(-50%);z-index:5;display:flex;gap:7px;pointer-events:none}
-#dots i{width:10px;height:10px;border-radius:50%;background:rgba(42,33,24,.25)}
-#dots i.on{background:#2a2118;transform:scale(1.3)}
-#dots i.done{background:#ffb21f}
+#hud .lvl{position:relative;width:40px;height:40px;border-radius:50%;background:#ffd23f;border:3px solid #2a2118;box-sizing:border-box;display:flex;
+  align-items:center;justify-content:center;font:900 20px/1 "Arial Rounded MT Bold",ui-rounded,"Nunito","Trebuchet MS",system-ui,sans-serif;color:#2a2118;
+  margin-right:-4px}
+#hud .lvl.wide{font-size:16px}#hud .lvl.wider{font-size:13px}
+#hud .lvl.pop{animation:lv-pop .7s cubic-bezier(.3,1.7,.5,1)}
+@keyframes lv-pop{0%{transform:scale(.4) rotate(-20deg)}60%{transform:scale(1.35) rotate(6deg)}100%{transform:scale(1)}}
 #fade{position:fixed;inset:0;z-index:8;background:#fff3d6;opacity:0;pointer-events:none;transition:opacity .55s ease}
 #fade.on{opacity:1}
 @media (max-height:500px){#hud{padding:4px 10px;gap:9px;border-radius:18px}#hud .face{width:30px;height:30px}#hud .slot{width:26px;height:26px}
-  #hud .slot svg{width:24px;height:24px}#hud .slot.gull svg{width:20px;height:20px}#hud .mid{height:26px}#dots{top:calc(env(safe-area-inset-top,0px) + 52px)}}
+  #hud .slot svg{width:24px;height:24px}#hud .slot.gull svg{width:20px;height:20px}#hud .mid{height:26px}#hud .lvl{width:32px;height:32px;font-size:16px}}
 `;
 
 export class Hud {
   constructor() {
     const st = document.createElement('style'); st.textContent = CSS; document.head.appendChild(st);
     const el = document.createElement('div'); el.id = 'hud';
-    el.innerHTML = `<div class="side"><div class="face">${KID}</div>${('<div class="slot kid">' + STAR + '</div>').repeat(3)}</div>
+    el.innerHTML = `<div class="lvl" aria-label="Level 1">1</div><div class="side"><div class="face">${KID}</div>${('<div class="slot kid">' + STAR + '</div>').repeat(3)}</div>
       <div class="mid"></div>
       <div class="side">${('<div class="slot gull">' + GULL + '</div>').repeat(3)}<div class="face">${GULL}</div></div>`;
     document.body.appendChild(el);
     this.kidSlots = [...el.querySelectorAll('.slot.kid')];
     this.gullSlots = [...el.querySelectorAll('.slot.gull')];
-    this.dots = document.createElement('div'); this.dots.id = 'dots'; document.body.appendChild(this.dots);
+    this.lvl = el.querySelector('.lvl'); this.lvlN = 1;
     this.fadeEl = document.createElement('div'); this.fadeEl.id = 'fade'; document.body.appendChild(this.fadeEl);
   }
   score(kid, gulls) {
     this.kidSlots.forEach((s, i) => s.classList.toggle('on', i < kid));
     this.gullSlots.forEach((s, i) => s.classList.toggle('on', i < gulls));
   }
-  beach(i, n) {
-    this.dots.innerHTML = '';
-    for (let k = 0; k < n; k++) { const d = document.createElement('i'); if (k === i) d.className = 'on'; else if (k < i) d.className = 'done'; this.dots.appendChild(d); }
+  // the level number (from 1); it pops when it goes up
+  level(n) {
+    const up = n > this.lvlN;
+    this.lvlN = n;
+    if (!this.lvl) return;
+    this.lvl.textContent = String(n);
+    this.lvl.setAttribute('aria-label', 'Level ' + n);
+    this.lvl.classList.toggle('wide', n >= 10 && n < 100); this.lvl.classList.toggle('wider', n >= 100);
+    if (up) { this.lvl.classList.remove('pop'); void this.lvl.offsetWidth; this.lvl.classList.add('pop'); }
   }
   // fade out, do the swap, fade back in
   fade(fn) {

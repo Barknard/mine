@@ -3,7 +3,7 @@
   "private": true,
   "description": "MINE! a beach race for small children. The game runs from mine.js, which is built from src/ and three.js.",
   "scripts": {
-    "build": "esbuild src/main.js --bundle --minify --format=esm --target=es2020,safari15 --legal-comments=linked --outfile=mine.js"
+    "build": "esbuild src/main.js --bundle --minify --format=esm --target=es2020,safari15 --legal-comments=linked --outfile=mine.js && esbuild src/genworker.js --bundle --minify --format=esm --target=es2020,safari15 --legal-comments=linked --outfile=genworker.js"
   },
   "devDependencies": {
     "esbuild": "0.28.2",
