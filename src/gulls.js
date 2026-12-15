@@ -11,6 +11,9 @@
 // a tap that shoos it) the gull spins out in a flurry of feathers and loses a moment.
 // On the later beaches a gull may drop poop (with a wiggle and a chirp first), sometimes aimed at the kid, and one may
 // land right in the kid's way and shuffle about flapping to block the path ('block').
+// From Castles on, some flying gulls dive for it ('plan.dive'): they come in high, hang in the air for a moment with
+// their wings up and a rising whistle (the warning), then fold their wings and drop on the item like a stone. An open
+// umbrella over the line bounces a diver off, and a kid standing on the item makes it pull out of the dive.
 import * as THREE from 'three';
 import { gullModel } from './models.js';
 import { flockOf } from './flock.js';
@@ -18,6 +21,10 @@ import { flockOf } from './flock.js';
 const CRUISE_Y = 2.2;     // flying height in a chase: under the umbrellas and palms, so they really are in the way
 const ROAM_Y = 3.1;       // lazy roaming height, above everything
 const ROAM_WALK = 0.85;   // strolling speed when nobody is in a hurry
+const DIVE_Y = 3.6;       // a diver comes in this high
+const DIVE_R = 2.6;       // and starts its dive about this far out (across the sand)
+const DIVE_SPEED = 6.2;   // how fast it drops, flat out
+const DIVE_EYE = 0.5;     // the warning: how long it hangs in the air, wings up, before it drops
 
 const CSS = `
 .bubble{position:fixed;left:0;top:0;z-index:4;pointer-events:none;transform-origin:50% 100%;
@@ -93,6 +100,7 @@ export class Gull {
   spot(item) {
     this.state = 'chase';
     this.t = 0;
+    this.stoop = null;
     const p = this.plan;
     let walkOn = false;
     if (p && p.walk && p.fromGround && this.walking && item) {
@@ -111,7 +119,7 @@ export class Gull {
   }
 
   // the round is over for this gull: back to roaming from wherever it is
-  goHome() { this.state = 'roam'; this.t = 0; this.wp = null; this.bomb = false; this.circleT = 0; this.paced = false; this.takeOff(); }
+  goHome() { this.stoop = null; this.state = 'roam'; this.t = 0; this.wp = null; this.bomb = false; this.circleT = 0; this.paced = false; this.takeOff(); }
 
   // it has seen the item early, with time to spare before its fair arrival: glide a bit slower, and spend whatever is
   // left circling high over the spot, eyeing it, before it dives
@@ -139,6 +147,7 @@ export class Gull {
   spinOut(dx, dz, why = 'bump') {
     if (this.spinT > 0 || this.state === 'away' || this.state === 'cheer' || this.carrying) return false;
     const l = Math.hypot(dx, dz) || 1;
+    this.stoop = null;
     this.spinT = 0.8; this.spinDir = Math.random() < 0.5 ? -1 : 1;
     this.pvx = dx / l * 2.4; this.pvz = dz / l * 2.4;
     this.speed *= 0.3; this.turn = 0; this.windT = 0;
@@ -154,7 +163,7 @@ export class Gull {
     this.wp = { x, z, y: world.groundAt(x, z) + 0.05, land: true };
     this.takeOff();
   }
-  takeOff() { this.landSeen = false; if (this.walking) { this.walking = false; this.vy = 1.6; this.speed = 1.2; this.path = []; } }
+  takeOff() { this.stoop = null; this.landSeen = false; if (this.walking) { this.walking = false; this.vy = 1.6; this.speed = 1.2; this.path = []; } }
 
   // somewhere new to roam to: anywhere round the beach, from every side, and now and then a spot on the sand to land
   pickRoam(ctx) {
@@ -194,7 +203,13 @@ export class Gull {
     const up = this.walking ? 0.5 : 0;     // a gull on its feet has to take off first
     if (p && p.walk && p.fromGround && this.walking) return (Math.hypot(item.pos.x - this.pos.x, item.pos.z - this.pos.z) * (p.walkLen / Math.max(0.5, p.straight)) + 0.2) / p.walkSpeed;
     if (p && p.walk && p.land) return up + Math.hypot(p.land[0] - this.pos.x, p.land[1] - this.pos.z) / cruise + 0.5 + p.walkLen / p.walkSpeed;
-    return up + Math.hypot(item.pos.x - this.pos.x, item.pos.z - this.pos.z) / cruise;
+    const dh = Math.hypot(item.pos.x - this.pos.x, item.pos.z - this.pos.z);
+    if (p && p.dive && !this.walking) {
+      const s = this.stoop;
+      if (s) return Math.max(0, s.pause - s.t) + Math.hypot(dh, this.pos.y - item.pos.y) / DIVE_SPEED;
+      return up + Math.max(0, dh - DIVE_R) / cruise + DIVE_EYE + Math.hypot(DIVE_R, DIVE_Y - item.pos.y) / DIVE_SPEED;
+    }
+    return up + dh / cruise;
   }
 
   update(dt, time, ctx) {
@@ -239,6 +254,9 @@ export class Gull {
     } else if (this.state === 'chase' && this.walking) {
       this.walk(dt, ctx);
       return;
+    } else if (this.state === 'chase' && this.stoop) {
+      this.stooping(dt, ctx);
+      return;
     } else if (this.state === 'chase') {
       cruise = ctx.cruise * speedScale * this.flyScale;
       const walker = this.plan && this.plan.walk;
@@ -261,6 +279,17 @@ export class Gull {
       ty = dh > 2.4 || wp.detour ? CRUISE_Y : iy + 0.25 + Math.max(0, dh - 0.4) * 0.8;
       // never land on the kid: if the kid is right there, hover and wait a moment
       const kd = Math.hypot(kid.pos.x - ix, kid.pos.z - iz);
+      // a diver comes in high, and once it is close with a clear line down (and no kid on the item), it dives
+      if (!walker && this.plan && this.plan.dive) {
+        if (!wp.detour && !this.underCover(world, ix, iz) && dh < DIVE_R + 0.3 && kd > 0.8 && this.pos.y > iy + 1.6) {
+          this.stoop = { t: 0, pause: DIVE_EYE, go: false };
+          this.speed *= 0.5; this.diveSeen = true;
+          this.bubble.textContent = '!!'; this.bubbleT = 0.9;
+          this.audio.diveWarn(this.pan || 0);
+          return this.stooping(dt, ctx);
+        }
+        if (kd > 0.8) ty = Math.max(ty, DIVE_Y);
+      }
       if (!walker && kd < 0.6 && dh < 1.6 && this.hoverT < 1.5) { ty = Math.max(ty, iy + 1.1); cruise *= 0.5; this.hoverT += dt; }
       // close in: slow down and steer hard, like a bird coming in to land, so it never just circles the item
       if (dh < 2.2 && !wp.detour) { steer = 9; this.landing = true; cruise = Math.min(cruise, 0.6 + dh * 1.4); } else this.landing = false;
@@ -359,6 +388,76 @@ export class Gull {
     this.shadow.material.opacity = THREE.MathUtils.clamp(0.32 - hgt * 0.05, 0.08, 0.3);
     if (this.carrying) this.carrying.position.set(this.pos.x, this.pos.y - 0.28, this.pos.z);
     if (this.bubbleT > 0) this.bubbleT -= dt;
+  }
+
+  // a dive: first the warning (hanging in the air, wings up, facing the item), then the drop, wings folded, straight
+  // down the line on to the item. An open umbrella on the line bounces it off; a kid on the item makes it pull out.
+  stooping(dt, ctx) {
+    const { world, item, kid, speedScale } = ctx, m = this.m, s = this.stoop;
+    s.t += dt;
+    const ix = item.pos.x, iz = item.pos.z, iy = item.pos.y + 0.25;
+    // an open umbrella on the way down, or right over the prize, is in the way of a dive
+    const blocked = this.detour(world, ix, iz).detour || this.underCover(world, ix, iz);
+    const kg = world.groundAt(kid.pos.x, kid.pos.z);
+    const kidOn = Math.hypot(kid.pos.x - ix, kid.pos.z - iz) < 0.7 ||
+      (Math.hypot(kid.pos.x - this.pos.x, kid.pos.z - this.pos.z) < 0.6 && this.pos.y - kg < 1.4);   // never dive into the kid
+    const want = Math.atan2(ix - this.pos.x, iz - this.pos.z);
+    this.heading = wrap(this.heading + THREE.MathUtils.clamp(wrap(want - this.heading), -6 * dt, 6 * dt));
+    this.turn = 0;
+    if (s.t < s.pause) {
+      // the warning: hang there flapping hard, a little bob, beak open
+      if (blocked || kidOn) { this.stoop = null; this.plan.dive = false; return; }   // no clear way down: fly in as usual
+      this.speed *= Math.max(0, 1 - dt * 6);
+      this.pos.x += Math.sin(this.heading) * this.speed * dt; this.pos.z += Math.cos(this.heading) * this.speed * dt;
+      this.pos.y += Math.sin(s.t * 18) * 0.25 * dt + 0.35 * dt;
+      this.vx = this.vz = 0; this.vy = 0;
+      this.flapAmp = 1; this.flapPhase += dt * 20; this.fold = 0;
+      this.wingPose(Math.sin(this.flapPhase), 0.35);
+      m.body.rotation.x = -0.35; m.body.rotation.z = 0;
+      m.beakBot.rotation.x = 0.4; m.head.rotation.x = 0.35;
+    } else {
+      if (!s.go) { s.go = true; this.audio.diveDrop(this.pan || 0); }
+      if (blocked) {     // straight into an open umbrella: boing, off it bounces
+        const ax = this.pos.x - ix, az = this.pos.z - iz;
+        this.plan.dive = false; this.spinOut(ax, az, 'umbrella'); this.audio.bonk(this.pan || 0);
+        return;
+      }
+      if (kidOn) { this.stoop = null; this.plan.dive = false; this.vy = 1.2; return; }   // pull out of the dive
+      const dx = ix - this.pos.x, dy = iy - this.pos.y, dz = iz - this.pos.z, L = Math.hypot(dx, dy, dz);
+      const v = DIVE_SPEED * Math.min(1, 0.35 + (s.t - s.pause) * 3) * (speedScale || 1);
+      const step = Math.min(L, v * dt);
+      this.pos.x += dx / L * step; this.pos.y += dy / L * step; this.pos.z += dz / L * step;
+      this.vx = dx / L * v; this.vz = dz / L * v; this.vy = dy / L * v; this.speed = Math.hypot(this.vx, this.vz);
+      this.fold = Math.min(0.8, this.fold + dt * 6); this.flapAmp = 0.1;
+      this.wingPose(0, 0.05);
+      m.body.rotation.x = 0.85; m.body.rotation.z = 0;
+      m.beakBot.rotation.x = 0; m.head.rotation.x = -0.2;
+      if (L - step < 0.3) {
+        // made it: wings out, and grab
+        this.stoop = null; this.vy = 0; this.speed = 1; this.fold = 0; m.body.rotation.x = 0;
+        this.pos.y = Math.max(this.pos.y, item.pos.y + 0.3);
+        ctx.grab(this);
+      }
+    }
+    const floor = Math.max(world.heightAt(this.pos.x, this.pos.z), 0);
+    if (this.pos.y < floor + 0.32) this.pos.y = floor + 0.32;
+    m.legs.visible = this.pos.y - floor < 1.0;
+    this.root.position.copy(this.pos);
+    this.root.rotation.y = this.heading;
+    // its shadow on the sand grows and darkens as it comes down
+    const gy = floor + 0.015, hgt = this.pos.y - gy;
+    this.shadow.position.set(this.pos.x, gy, this.pos.z);
+    this.shadow.scale.setScalar(THREE.MathUtils.clamp(1.1 - hgt * 0.12, 0.6, 1.1));
+    this.shadow.material.opacity = THREE.MathUtils.clamp(0.32 - hgt * 0.05, 0.08, 0.3);
+    if (this.carrying) this.carrying.position.set(this.pos.x, this.pos.y - 0.28, this.pos.z);
+    if (this.bubbleT > 0) this.bubbleT -= dt;
+    if (this.squawkT > 0) this.squawkT -= dt;
+  }
+
+  // the prize is under something open (an umbrella): a gull can duck in under it, but not dive through it
+  underCover(world, ix, iz) {
+    for (const b of world.gullBlocks) if (b.on() && Math.hypot(ix - b.x, iz - b.z) < b.r + 0.1) return true;
+    return false;
   }
 
   // where to steer: straight at (ix, iz), or round the first tall thing in the way

@@ -131,18 +131,18 @@ export const LEVELS = [
 // New ideas each get a short how-to stop the first time they turn up: poop (Castles), shooing (The Stream),
 // hiding under an umbrella (Umbrellas), a gull in the way (Garden Gate).
 export const TIERS = [
-  { gulls: 3, speed: 1.00, poop: 0, aim: 0, block: 0, shoo: false },        // First Beach: the how-to
-  { gulls: 3, speed: 1.03, poop: 4, aim: 0, block: 0, shoo: false },        // Castles: poop starts, just random drops
-  { gulls: 4, speed: 1.06, poop: 4, aim: 0, block: 0, shoo: true },         // The Stream: one more gull, and shooing
-  { gulls: 4, speed: 1.09, poop: 5, aim: 0.45, block: 0, shoo: true },      // Umbrellas: aimed poop, umbrellas shield you
-  { gulls: 5, speed: 1.12, poop: 5, aim: 0.5, block: 0.5, shoo: true },     // Garden Gate: a gull gets in your way
-  { gulls: 5, speed: 1.15, poop: 6, aim: 0.6, block: 0.6, shoo: true },     // Windy Day: all of it, in the wind
+  { gulls: 3, speed: 1.00, poop: 0, aim: 0, block: 0, shoo: false, dive: 0 },          // First Beach: the how-to
+  { gulls: 3, speed: 1.03, poop: 4, aim: 0, block: 0, shoo: false, dive: 0.25 },       // Castles: poop starts, just random drops; some gulls dive
+  { gulls: 4, speed: 1.06, poop: 4, aim: 0, block: 0, shoo: true, dive: 0.3 },         // The Stream: one more gull, and shooing
+  { gulls: 4, speed: 1.09, poop: 5, aim: 0.45, block: 0, shoo: true, dive: 0.35 },     // Umbrellas: aimed poop, umbrellas shield you
+  { gulls: 5, speed: 1.12, poop: 5, aim: 0.5, block: 0.5, shoo: true, dive: 0.4 },     // Garden Gate: a gull gets in your way
+  { gulls: 5, speed: 1.15, poop: 6, aim: 0.6, block: 0.6, shoo: true, dive: 0.45 },    // Windy Day: all of it, in the wind
 ];
 export function tierFor(beach, lap) {
   if (!lap) return { ...TIERS[beach], n: beach };
   // the second time round and after: everything on, a step up each lap
   return { gulls: Math.min(6, 5 + lap), speed: Math.min(1.3, 1.15 + 0.05 * lap), poop: Math.min(9, 6 + lap),
-    aim: Math.min(0.8, 0.6 + 0.1 * lap), block: Math.min(0.8, 0.6 + 0.1 * lap), shoo: true, n: beach + 6 * lap };
+    aim: Math.min(0.8, 0.6 + 0.1 * lap), block: Math.min(0.8, 0.6 + 0.1 * lap), shoo: true, dive: Math.min(0.6, 0.45 + 0.05 * lap), n: beach + 6 * lap };
 }
 // where extra gulls first appear (they roam off anywhere from there), out over the water at the top of the screen
 export const EXTRA_GULLS = [{ x: -7.0, z: -3.0 }, { x: -3.0, z: -7.0 }, { x: -6.6, z: -6.6 }];

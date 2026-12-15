@@ -48,6 +48,8 @@ export const STEPS = {
   wade: 'You can splash through shallow water, but it is slow.',
   boardwalk: 'Wooden paths are fast! Walk along them.',
   dune: 'Soft sand is a bit slow. Hard sand is quicker.',
+  dive: 'Look out, a gull is diving! When one stops in the air, hurry!',
+  diveShield: 'An open umbrella over the prize bounces a diving gull off!',
 };
 
 export class Coach {

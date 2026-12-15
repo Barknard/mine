@@ -84,7 +84,7 @@ export class Game {
   // which kind of thing the how-to wants tapped: umbrella, bridge or gate
   get wantToggle() {
     const id = this.tut.step && this.tut.step.id;
-    return id === 'umbrella' || id === 'shield' ? 'umbrella' : id === 'bridge' || id === 'gate' ? id : null;
+    return id === 'umbrella' || id === 'shield' || id === 'diveShield' ? 'umbrella' : id === 'bridge' || id === 'gate' ? id : null;
   }
   // the next new thing on this beach to show, the first time it turns up (one stop before an item, never two at once)
   nextIntro() {
@@ -124,7 +124,7 @@ export class Game {
     this.coach.hide();
   }
   // a tap that walks the kid somewhere
-  onWalk() { this.learned('walk', 'item', 'mine', 'walker', 'poop', 'blocker', 'castle', 'palm', 'lifeguard', 'pool', 'wind', 'mud', 'wade', 'boardwalk', 'dune'); }
+  onWalk() { this.learned('walk', 'item', 'mine', 'walker', 'poop', 'blocker', 'castle', 'palm', 'lifeguard', 'pool', 'wind', 'mud', 'wade', 'boardwalk', 'dune', 'dive', 'diveShield'); }
   resetHowTo() { this.tut.done.clear(); this.tut.step = null; this.coach.hide(); this.lap = 0; }
 
   get M() { return MODES[this.mode]; }
@@ -485,6 +485,9 @@ export class Game {
       // a gull already on its feet nearby usually just walks over; a flying one sometimes lands to walk the last bit
       if (Math.random() < (cands[k].fromGround ? 0.75 : M.walkChance)) this.gulls[k].plan = cands[k];
     }
+    // some of the flying ones dive for it (Little mode: fewer)
+    const dive = (this.tier.dive || 0) * (this.mode === 'little' ? 0.6 : 1);
+    for (const g of this.gulls) if (!g.plan.walk && !g.walking && Math.random() < dive) g.plan.dive = true;
   }
 
   // a walking plan for a gull already standing on the sand: straight from where it is, if it is not too far
@@ -597,7 +600,7 @@ export class Game {
     t.on = !t.on; t.settled = false;
     this.audio.toggle(t.kind, t.on);
     this.tapped = true;
-    if (t.kind === 'umbrella') this.learned('umbrella', 'shield');
+    if (t.kind === 'umbrella') this.learned('umbrella', 'shield', 'dive', 'diveShield');
     if (t.kind === 'bridge' || t.kind === 'gate') this.learned(t.kind);
     if (t.hint) { t.hint.visible = false; }
     if (t.kind === 'umbrella') this.fx.burst(t.x, t.y + 2.2, t.z, 8);
@@ -723,6 +726,12 @@ export class Game {
           if (c <= 0) { g.circleT = 0; g.diving = true; } else g.circleT = c;
         }
         if (g.landedNow) { g.landedNow = false; this.teach('walker', () => g.pos); }
+        if (g.diveSeen) {
+          g.diveSeen = false;
+          const u = this.world.toggles.find((t) => t.kind === 'umbrella');
+          if (!this.tut.done.has('dive')) this.teach('dive', () => g.pos, true);
+          else if (u) this.teach('diveShield', () => new THREE.Vector3(u.x, u.y + 1.4, u.z), true);
+        }
       });
       if (it.state === 'ready' && Math.hypot(this.kid.pos.x - it.pos.x, this.kid.pos.z - it.pos.z) < 0.55) this.caught();
     } else if (this.phase === 'after') {

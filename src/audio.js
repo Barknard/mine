@@ -279,6 +279,25 @@ export class GameAudio {
     node.connect(this.master); s.start(t, Math.random()); s.stop(t + 0.2);
     this.tone(240, 0.12, 0.12 * big, 'sine', 90);
   }
+  // a diving gull: a rising whistle while it hangs there (the warning), then a falling rush of air as it drops
+  diveWarn(pan = 0) {
+    if (!this.ctx || this.ctx.state !== 'running' || !this.gate('divewarn', 0.3, 2, 0.5)) return;
+    const c = this.ctx, t = c.currentTime, o = c.createOscillator(), g = c.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(700, t); o.frequency.exponentialRampToValueAtTime(1700, t + 0.45);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.06, t + 0.05); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+    let node = o.connect(g);
+    if (c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = pan; node = node.connect(p); }
+    node.connect(this.master); o.start(t); o.stop(t + 0.55);
+  }
+  diveDrop(pan = 0) {
+    if (!this.ctx || this.ctx.state !== 'running' || !this.noise || !this.gate('divedrop', 0.3, 2, 0.6)) return;
+    const c = this.ctx, t = c.currentTime, s = c.createBufferSource(); s.buffer = this.noise;
+    const f = c.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.2; f.frequency.setValueAtTime(2400, t); f.frequency.exponentialRampToValueAtTime(500, t + 0.55);
+    const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.16, t + 0.12); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
+    let node = s.connect(f).connect(g);
+    if (c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = pan; node = node.connect(p); }
+    node.connect(this.master); s.start(t, Math.random()); s.stop(t + 0.65);
+  }
   plip() { this.tone(900, 0.08, 0.06, 'sine', 1400); }
   // the kid slipping: a rising "wheee" and a squelch
   slip() { this.splat(0, 0.7); this.tone(330, 0.5, 0.08, 'triangle', 990); }
