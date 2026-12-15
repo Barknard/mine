@@ -15,7 +15,7 @@ const VOICES = [[0, 1], [2, 5], [3, 4, 6]];
 // copies of one sound play at once (MAX_AT_ONCE), recordings with several takes go round all of them before one comes
 // back (never the same take twice in a row), and every play is nudged a little in pitch and loudness.
 const MIN_GAP = { 'item-pop': 0.25, tap: 0.09, catch: 0.5, 'beach-won': 2, 'beach-lost': 2, 'umbrella-open': 0.15, 'umbrella-fold': 0.15,
-  gate: 0.2, 'bridge-thump': 0.3, squawk: 0.12, 'step-sand': 0.07, 'step-wood': 0.07 };
+  gate: 0.2, 'bridge-thump': 0.3, squawk: 0.25, 'step-sand': 0.07, 'step-wood': 0.07 };
 const MAX_AT_ONCE = { squawk: 3, 'step-sand': 3, 'step-wood': 2 };
 
 export class GameAudio {
@@ -92,7 +92,9 @@ export class GameAudio {
   }
 
   load() {
-    const base = new URL('../sfx/', import.meta.url);
+    // the sounds sit in sfx/ next to index.html. Resolve from the page, not from this file: since the game is bundled
+    // into mine.js at the top level, '../sfx/' from the code pointed one folder too high and every recording failed.
+    const base = new URL('sfx/', document.baseURI);
     for (const [name, n] of Object.entries(FILES)) {
       const list = n ? Array.from({ length: n }, (_, i) => `${name}-${i + 1}`) : [name];
       for (const f of list) {
@@ -117,23 +119,26 @@ export class GameAudio {
   windTick(time) { if (this.ctx && this.windG.gain.value > 0.001) this.windF.frequency.setTargetAtTime(380 + 260 * Math.sin(time * 0.37) + 120 * Math.sin(time * 1.3), this.ctx.currentTime, 0.3); }
 
   // plays a loaded sound; returns false when it is not loaded (so the caller can make one in code)
-  play(name, { vol = 1, rate = 1, pan = 0, pick = -1, lp = 0 } = {}) {
+  play(name, { vol = 1, rate = 1, pan = 0, pick = -1, lp = 0, key = name } = {}) {
     if (!this.ctx || this.ctx.state !== 'running') return true;
     const list = this.buf[name];
     if (!list || !list.length) return false;
     const c = this.ctx, now = c.currentTime;
     // too soon after the last one, or too many already going: skip it (counts as played, so nothing stands in)
-    if (now - (this.lastAt[name] ?? -9) < (MIN_GAP[name] ?? 0.05)) return true;
-    if ((this.playing[name] || 0) >= (MAX_AT_ONCE[name] ?? 2)) return true;
-    this.lastAt[name] = now;
+    // the wait is per key: each gull has its own, so three gulls shouting MINE! together are all heard
+    if (now - (this.lastAt[key] ?? -9) < (MIN_GAP[name] ?? 0.05)) return true;
+    // copies still going are counted by when they end, not by an 'ended' event (that event can go missing while the
+    // sound is paused in the background, which would leave a sound counted as playing for ever and silence it)
+    const live = this.playing[name] = (this.playing[name] || []).filter((end) => end > now);
+    if (live.length >= (MAX_AT_ONCE[name] ?? 2)) return true;
+    this.lastAt[key] = now;
     let k = pick >= 0 ? pick % list.length : this.take(name, list.length);
     if (pick >= 0) this.lastTake[name] = k;
     const s = c.createBufferSource();
     s.buffer = list[k];
     s.playbackRate.value = rate * (0.97 + Math.random() * 0.06);
     const g = c.createGain(); g.gain.value = vol * (0.88 + Math.random() * 0.12);
-    this.playing[name] = (this.playing[name] || 0) + 1;
-    s.onended = () => { this.playing[name] = Math.max(0, (this.playing[name] || 0) - 1); };
+    live.push(now + (list[k].duration || 1) / s.playbackRate.value);
     let node = s;
     if (lp) { const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = lp; node.connect(f); node = f; }
     if (c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = pan; node.connect(p); node = p; }
@@ -151,18 +156,18 @@ export class GameAudio {
   mine(voice = 1, pan = 0, who = 0) {
     if (!this.ctx) return;
     const k = this.nextSquawk(who);
-    if (!this.play('squawk', { vol: 0.9, rate: voice * (0.97 + Math.random() * 0.06), pan, pick: k })) this.synthMine(voice, pan);
+    if (!this.play('squawk', { vol: 0.9, rate: voice * (0.97 + Math.random() * 0.06), pan, pick: k, key: 'squawk' + who })) this.synthMine(voice, pan);
   }
   // a far-off call while the gulls wait over the sea: quieter and softer
   gullCall(voice = 1, pan = 0, vol = 0.35, who = 0) {
     if (!this.ctx) return;
     const v = this.voiceOf(who);
-    this.play('squawk', { vol: vol * 0.6, rate: voice * (0.92 + Math.random() * 0.1), pan, lp: 2600, pick: this.nextSquawk(who) });
+    this.play('squawk', { vol: vol * 0.6, rate: voice * (0.92 + Math.random() * 0.1), pan, lp: 2600, pick: this.nextSquawk(who), key: 'squawk' + who });
   }
   // the happy laugh of a gull that got there first
   laugh(voice = 1, pan = 0, who = 0) {
     if (!this.ctx) return;
-    if (!this.play('squawk', { vol: 0.75, rate: voice * 1.12, pan, pick: this.nextSquawk(who) })) this.synthMine(voice * 1.2, pan);
+    if (!this.play('squawk', { vol: 0.75, rate: voice * 1.12, pan, pick: this.nextSquawk(who), key: 'squawk' + who })) this.synthMine(voice * 1.2, pan);
   }
   // a wing beat: a short puff of filtered noise
   flap(vol = 0.3, pan = 0) {
