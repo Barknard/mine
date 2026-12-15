@@ -11,6 +11,12 @@ const FILES = {
 };
 
 const VOICES = [[0, 1], [2, 5], [3, 4, 6]];
+// No sound plays over and over: each sound waits a moment before it can play again (MIN_GAP, seconds), only a few
+// copies of one sound play at once (MAX_AT_ONCE), recordings with several takes go round all of them before one comes
+// back (never the same take twice in a row), and every play is nudged a little in pitch and loudness.
+const MIN_GAP = { 'item-pop': 0.25, tap: 0.09, catch: 0.5, 'beach-won': 2, 'beach-lost': 2, 'umbrella-open': 0.15, 'umbrella-fold': 0.15,
+  gate: 0.2, 'bridge-thump': 0.3, squawk: 0.12, 'step-sand': 0.07, 'step-wood': 0.07 };
+const MAX_AT_ONCE = { squawk: 3, 'step-sand': 3, 'step-wood': 2 };
 
 export class GameAudio {
   constructor() {
@@ -21,6 +27,25 @@ export class GameAudio {
     this.turns = [0, 0, 0];
     this.lastFlap = 0;
     this.lastStep = -1;
+    this.bags = {}; this.lastTake = {}; this.lastAt = {}; this.playing = {}; this.toneAt = new Map();
+  }
+  // for sounds made in code: true if this one may play now (not too soon after the last, not too many still going)
+  gate(name, gap, max = 2, dur = 0.3) {
+    const t = this.ctx.currentTime;
+    if (t - (this.lastAt[name] ?? -9) < gap) return false;
+    const live = (this.live || (this.live = {}))[name] = (this.live[name] || []).filter((e) => e > t);
+    if (live.length >= max) return false;
+    live.push(t + dur); this.lastAt[name] = t;
+    return true;
+  }
+  // the next take of a sound with several: a shuffled round of all of them, never the last one again straight away
+  take(name, n) {
+    let bag = this.bags[name];
+    if (!bag || !bag.length) {
+      bag = this.bags[name] = [...Array(n).keys()].sort(() => Math.random() - 0.5);
+      if (n > 1 && bag[bag.length - 1] === this.lastTake[name]) bag.unshift(bag.pop());
+    }
+    return (this.lastTake[name] = bag.pop());
   }
 
   // must be called from a tap or click
@@ -96,10 +121,19 @@ export class GameAudio {
     if (!this.ctx || this.ctx.state !== 'running') return true;
     const list = this.buf[name];
     if (!list || !list.length) return false;
-    const c = this.ctx, s = c.createBufferSource();
-    s.buffer = list[pick >= 0 ? pick % list.length : Math.floor(Math.random() * list.length)];
-    s.playbackRate.value = rate;
-    const g = c.createGain(); g.gain.value = vol;
+    const c = this.ctx, now = c.currentTime;
+    // too soon after the last one, or too many already going: skip it (counts as played, so nothing stands in)
+    if (now - (this.lastAt[name] ?? -9) < (MIN_GAP[name] ?? 0.05)) return true;
+    if ((this.playing[name] || 0) >= (MAX_AT_ONCE[name] ?? 2)) return true;
+    this.lastAt[name] = now;
+    let k = pick >= 0 ? pick % list.length : this.take(name, list.length);
+    if (pick >= 0) this.lastTake[name] = k;
+    const s = c.createBufferSource();
+    s.buffer = list[k];
+    s.playbackRate.value = rate * (0.97 + Math.random() * 0.06);
+    const g = c.createGain(); g.gain.value = vol * (0.88 + Math.random() * 0.12);
+    this.playing[name] = (this.playing[name] || 0) + 1;
+    s.onended = () => { this.playing[name] = Math.max(0, (this.playing[name] || 0) - 1); };
     let node = s;
     if (lp) { const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = lp; node.connect(f); node = f; }
     if (c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = pan; node.connect(p); node = p; }
@@ -123,7 +157,7 @@ export class GameAudio {
   gullCall(voice = 1, pan = 0, vol = 0.35, who = 0) {
     if (!this.ctx) return;
     const v = this.voiceOf(who);
-    this.play('squawk', { vol: vol * 0.6, rate: voice * (0.92 + Math.random() * 0.1), pan, lp: 2600, pick: v[Math.floor(Math.random() * v.length)] });
+    this.play('squawk', { vol: vol * 0.6, rate: voice * (0.92 + Math.random() * 0.1), pan, lp: 2600, pick: this.nextSquawk(who) });
   }
   // the happy laugh of a gull that got there first
   laugh(voice = 1, pan = 0, who = 0) {
@@ -182,9 +216,26 @@ export class GameAudio {
   }
 
   // ---------------------------------------------------------------- the kid and the beach
-  step(wood) {
+  // a footstep for the ground underfoot: sand, soft dune sand, wood, mud (a squelch) or water (a splash)
+  step(kind = 'sand') {
     if (!this.ctx) return;
-    if (!this.play(wood ? 'step-wood' : 'step-sand', { vol: wood ? 0.45 : 0.4, rate: 0.95 + Math.random() * 0.12 })) this.tone(wood ? 180 : 120, 0.05, 0.04, 'triangle');
+    if (kind === true) kind = 'wood';
+    const wood = kind === 'wood', r = Math.random();
+    if (kind === 'mud') { this.play('step-sand', { vol: 0.3, rate: 0.62 + r * 0.08 }); this.wet(380, 0.16, 0.22); return; }
+    if (kind === 'water') { this.wet(1600, 0.2, 0.16, 'highpass'); this.tone(500 + r * 200, 0.08, 0.025, 'sine', 900); return; }
+    const vol = wood ? 0.45 : kind === 'soft' ? 0.3 : 0.4, rate = (kind === 'soft' ? 0.8 : 0.95) + r * 0.12;
+    if (!this.play(wood ? 'step-wood' : 'step-sand', { vol, rate })) this.tone(wood ? 180 : 120, 0.05, 0.04, 'triangle');
+  }
+  // a short burst of filtered noise: a squelch (low) or a splash (high)
+  wet(freq, dur, vol, type = 'lowpass') {
+    if (!this.ctx || this.ctx.state !== 'running' || !this.noise || !this.gate('wet' + type, 0.08, 2, dur)) return;
+    freq *= 0.85 + Math.random() * 0.3;
+    const c = this.ctx, t = c.currentTime;
+    const s = c.createBufferSource(); s.buffer = this.noise;
+    const f = c.createBiquadFilter(); f.type = type; f.frequency.setValueAtTime(freq, t);
+    if (type === 'lowpass') f.frequency.exponentialRampToValueAtTime(freq * 0.4, t + dur);
+    const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.015); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    s.connect(f).connect(g).connect(this.master); s.start(t, Math.random()); s.stop(t + dur + 0.02);
   }
   // a walking gull's little feet
   patter(pan = 0) { if (this.ctx && !this.play('step-sand', { vol: 0.16, rate: 1.7 + Math.random() * 0.2, pan })) this.tone(240, 0.03, 0.02, 'triangle'); }
@@ -203,7 +254,7 @@ export class GameAudio {
   // ---- the poop sounds, all made here (no recordings needed)
   // a falling whistle for as long as the drop takes to land
   poopWhistle(dur, pan = 0) {
-    if (!this.ctx || this.ctx.state !== 'running') return;
+    if (!this.ctx || this.ctx.state !== 'running' || !this.gate('whistle', 0.2, 2, dur)) return;
     const c = this.ctx, t = c.currentTime, o = c.createOscillator(), g = c.createGain();
     o.type = 'sine'; o.frequency.setValueAtTime(1500, t); o.frequency.exponentialRampToValueAtTime(420, t + dur);
     g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.07, t + 0.05); g.gain.setValueAtTime(0.07, t + dur * 0.8); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
@@ -213,7 +264,7 @@ export class GameAudio {
   }
   // splat: a wet slap of noise and a little low plop
   splat(pan = 0, big = 1) {
-    if (!this.ctx || this.ctx.state !== 'running' || !this.noise) return;
+    if (!this.ctx || this.ctx.state !== 'running' || !this.noise || !this.gate('splat', 0.1, 2, 0.2)) return;
     const c = this.ctx, t = c.currentTime;
     const s = c.createBufferSource(); s.buffer = this.noise;
     const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.setValueAtTime(1800, t); f.frequency.exponentialRampToValueAtTime(300, t + 0.14);
@@ -227,15 +278,20 @@ export class GameAudio {
   // the kid slipping: a rising "wheee" and a squelch
   slip() { this.splat(0, 0.7); this.tone(330, 0.5, 0.08, 'triangle', 990); }
   // "eww" after one in the eyes
-  yuck() { this.tone(520, 0.18, 0.07, 'triangle', 300); setTimeout(() => this.tone(440, 0.28, 0.06, 'triangle', 220), 180); }
+  yuck() { if (!this.ctx || !this.gate('yuck', 1.2, 1, 0.5)) return; this.tone(520, 0.18, 0.07, 'triangle', 300); setTimeout(() => this.tone(440, 0.28, 0.06, 'triangle', 220), 180); }
   // a soft bonk when someone bumps a gull
   bonk(pan = 0) { this.tone(300, 0.12, 0.1, 'sine', 160); this.flap(0.5, pan); }
   // the little chirp a gull gives before it drops one
-  hmm(pan = 0) { this.tone(1200, 0.07, 0.035, 'triangle', 1500); setTimeout(() => this.tone(1500, 0.07, 0.035, 'triangle', 1700), 90); }
+  hmm(pan = 0) { if (!this.ctx || !this.gate('hmm', 0.35, 1, 0.2)) return; this.tone(1200, 0.07, 0.035, 'triangle', 1500); setTimeout(() => this.tone(1500, 0.07, 0.035, 'triangle', 1700), 90); }
 
   tone(f, dur, vol = 0.1, type = 'sine', f1 = 0) {
     if (!this.ctx || this.ctx.state !== 'running') return;
-    const c = this.ctx, t = c.currentTime, o = c.createOscillator(), g = c.createGain();
+    const c = this.ctx, t = c.currentTime, key = Math.round(f / 20) + type + Math.round(f1 / 40);
+    if (t - (this.toneAt.get(key) ?? -9) < 0.06) return;     // the same note right on top of itself
+    this.toneAt.set(key, t);
+    if (this.toneAt.size > 200) this.toneAt.clear();
+    f *= 0.98 + Math.random() * 0.04; if (f1) f1 *= 0.98 + Math.random() * 0.04;
+    const o = c.createOscillator(), g = c.createGain();
     o.type = type; o.frequency.setValueAtTime(f, t);
     if (f1) o.frequency.exponentialRampToValueAtTime(f1, t + dur);
     g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);

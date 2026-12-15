@@ -38,11 +38,10 @@ const ICON_OUT = `<svg viewBox="0 0 32 32" fill="none" stroke="#2a2118" stroke-w
 
 const doc = document;
 const fsElement = () => doc.fullscreenElement || doc.webkitFullscreenElement || null;
-const canFull = () => {
-  const el = doc.documentElement;
-  if (!el) return false;
-  return !!(el.requestFullscreen || el.webkitRequestFullscreen) && doc.fullscreenEnabled !== false && doc.webkitFullscreenEnabled !== false;
-};
+const hasApi = () => { const el = doc.documentElement; return !!(el && (el.requestFullscreen || el.webkitRequestFullscreen)); };
+const canFull = () => hasApi() && doc.fullscreenEnabled !== false && doc.webkitFullscreenEnabled !== false;
+// shown inside another page (like a preview) that doesn't let it go full screen: the button opens the game on its own
+const framed = () => { try { return window.top !== window.self; } catch (e) { return true; } };
 
 export class FullScreen {
   constructor() {
@@ -52,7 +51,8 @@ export class FullScreen {
     doc.body.appendChild(b); doc.body.appendChild(pop);
     this.count = 0; this.timer = null; this.popTimer = null;
     // iPhone Safari can't put a web page in full screen (Add to Home Screen does it instead), so the button hides there
-    if (!canFull()) b.classList.add('hide');
+    this.away = !canFull() && hasApi() && framed();
+    if (!canFull() && !this.away) b.classList.add('hide');
     for (const t of ['pointerdown', 'touchstart', 'wheel']) b.addEventListener(t, (e) => e.stopPropagation(), { passive: true });
     b.addEventListener('click', (e) => { e.preventDefault(); this.tap(); });
     for (const t of ['fullscreenchange', 'webkitfullscreenchange']) doc.addEventListener(t, () => this.refresh());
@@ -88,8 +88,18 @@ export class FullScreen {
 
   enter() {
     const el = doc.documentElement;
+    if (this.away) {
+      // inside a preview: open the game on a page of its own, where the button works
+      let w = null;
+      try { w = window.open(location.href, '_blank'); } catch (e) { w = null; }
+      this.say(w ? 'Opened the game on its own page. Tap this button there for full screen.'
+        : 'Full screen works when the game is on its own page. Open its own link, then tap here.', 0, false);
+      return;
+    }
     try {
       const p = el.requestFullscreen ? el.requestFullscreen({ navigationUI: 'hide' }) : el.webkitRequestFullscreen();
+      // phones that allow it keep the game sideways while it is full screen
+      if (p && p.then) p.then(() => { try { const o = screen.orientation; if (o && o.lock) o.lock('landscape').catch(() => {}); } catch (e) { /* fine */ } });
       if (p && p.catch) p.catch(() => this.say("Full screen isn't allowed here. On an iPad, Add to Home Screen opens it full screen.", 0, false));
     } catch (err) {
       this.say("Full screen isn't allowed here. On an iPad, Add to Home Screen opens it full screen.", 0, false);

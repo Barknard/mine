@@ -43,6 +43,11 @@ export const STEPS = {
   lifeguard: 'Flying gulls have to go round the lifeguard chair.',
   pool: 'Tide pools are too deep to walk through. Go round!',
   wind: 'It is windy! The wind blows the gulls about.',
+  // slow and fast ground: the straight way is not always the quick way
+  mud: 'Mud is sticky and slow! Tap the sand to go round it.',
+  wade: 'You can splash through shallow water, but it is slow.',
+  boardwalk: 'Wooden paths are fast! Walk along them.',
+  dune: 'Soft sand is a bit slow. Hard sand is quicker.',
 };
 
 export class Coach {

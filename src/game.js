@@ -26,6 +26,14 @@
 // gull in the way gives some of the lost time back to the kid (all of it in Little mode, half in Big), so the extra
 // trouble makes it busier and sillier, not unfair. The adaptive difficulty still eases off when the gulls keep winning.
 //
+// The route puzzle (from Castles on): mud, shallow water and soft dune sand slow the kid down, and boardwalks speed
+// them up. A tap still walks the shortest way, so at first it feels like you can go anywhere; then the gulls start
+// winning the straight-through-the-mud races, and the child learns to tap out the quick way round. The head start is
+// worked out from both: the quick way and the shortest way. On First Beach the shortest way is all you need; beach by
+// beach less of the gap is forgiven, so by Windy Day the quick way is what wins (Little mode always forgives most of it).
+// Luck (Big mode only, from The Stream on): now and then an item pops up right next to a gull that is already on the
+// sand. You can see it coming, it is nobody's fault, and it never counts toward the gulls' difficulty or ends a beach.
+//
 // No clipping: the kid steps round gulls on the sand, walking gulls step round the kid and each other, and when
 // anyone touches anyway the gull spins out (see gulls.js).
 import * as THREE from 'three';
@@ -34,6 +42,11 @@ import { LEVELS, tierFor, EXTRA_GULLS } from './levels.js';
 import { Poop } from './poop.js';
 import { Gull } from './gulls.js';
 import { KID_SPEED } from './kid.js';
+
+// how much of the time lost by walking the shortest way (through mud) instead of the quick way is still forgiven,
+// beach by beach; Little mode never goes under LITTLE_SLACK
+const SLACK = [1, 0.8, 0.65, 0.5, 0.4, 0.3], LAP_SLACK = 0.2, LITTLE_SLACK = 0.8;
+const LUCK = 0.1;   // the chance of an unlucky round in Big mode
 import { Coach } from './coach.js';
 
 const MODES = {
@@ -61,6 +74,7 @@ export class Game {
     this.poop = new Poop(scene, world, audio, fx);
     this.lap = 0;
     this.tier = tierFor(0, 0);
+    this.assist = 0;             // extra head start (seconds) after beaches lost even at the easiest
   }
 
   // ---------------------------------------------------------------- the how-to on First Beach
@@ -85,6 +99,10 @@ export class Game {
     if (thing('palm')) { const c = thing('palm'); list.push(['palm', at(c.x, c.z, 1.6)]); }
     if (thing('lifeguard')) { const c = thing('lifeguard'); list.push(['lifeguard', at(c.x, c.z, 1.4)]); }
     if (L.pools) { const p = L.pools[0]; list.push(['pool', at(p.x, p.z, 0.1)]); }
+    if (L.mud) { const p = L.mud[0]; list.push(['mud', at(p.x, p.z, 0.1)]); }
+    if (L.shallows) { const p = L.shallows[0]; list.push(['wade', at(p.x, p.z, 0.05)]); }
+    if (L.walks) { const q = L.walks[0].pts, a = q[0], b = q[1]; list.push(['boardwalk', at((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0.15)]); }
+    if (L.soft) { const p = L.soft[0]; list.push(['dune', at(p.x, p.z, 0.2)]); }
     if (L.wind) list.push(['wind', () => (this.gulls[0] ? this.gulls[0].pos : null)]);
     return list.find(([id]) => !done.has(id));
   }
@@ -106,7 +124,7 @@ export class Game {
     this.coach.hide();
   }
   // a tap that walks the kid somewhere
-  onWalk() { this.learned('walk', 'item', 'mine', 'walker', 'poop', 'blocker', 'castle', 'palm', 'lifeguard', 'pool', 'wind'); }
+  onWalk() { this.learned('walk', 'item', 'mine', 'walker', 'poop', 'blocker', 'castle', 'palm', 'lifeguard', 'pool', 'wind', 'mud', 'wade', 'boardwalk', 'dune'); }
   resetHowTo() { this.tut.done.clear(); this.tut.step = null; this.coach.hide(); this.lap = 0; }
 
   get M() { return MODES[this.mode]; }
@@ -147,7 +165,11 @@ export class Game {
 
   pickSpot() {
     const L = this.level, s = L.spawn, kid = this.kid.pos, grid = this.grid, w = this.world;
-    for (let tries = 0; tries < 160; tries++) {
+    // on a beach with slow and fast ground, most items go where the quick way round beats the straight way by the
+    // most (out of a few good spots), so the route matters; the rest are anywhere
+    const want = this.terrain && !this.tut.active && Math.random() < 0.8 ? 6 : 1;
+    const found = [];
+    for (let tries = 0; tries < 160 && found.length < want; tries++) {
       const x = (Math.random() * 2 - 1) * 6.4, z = (Math.random() * 2 - 1) * 6.4;
       if (!grid.free(x, z, grid.best) || w.coast(x, z) < 0.9) continue;
       if (s.prefer && Math.random() < (s.preferChance || 0) && !s.prefer(x, z) && tries < 120) continue;
@@ -156,20 +178,57 @@ export class Game {
       if (this.lastSpot && Math.hypot(x - this.lastSpot[0], z - this.lastSpot[1]) < 2) continue;
       if (tries < 130 && this.gulls.some((g) => Math.hypot(x - g.pos.x, z - g.pos.z) < 2.6)) continue;   // not right under a gull
       if (w.toggles.some((t) => t.kind === 'umbrella' && Math.hypot(x - t.x, z - t.z) < 1.6)) continue;
+      if (w.speedAt(x, z) < 0.95 && tries < 140) continue;   // not sitting in the mud or the water
       const p = grid.path(kid.x, kid.z, x, z, grid.best);
       if (!p) continue;
       const end = p[p.length - 1];
       if (Math.hypot(end[0] - x, end[1] - z) > 0.2) continue;
-      return [x, z];
+      let gap = 0;
+      if (want > 1) { const q = grid.fastPath(kid.x, kid.z, x, z, grid.best); gap = grid.pathTime(kid.x, kid.z, p) - grid.pathTime(kid.x, kid.z, q); }
+      found.push({ x, z, gap });
+    }
+    if (found.length) {
+      const best = found.reduce((a, b) => (b.gap > a.gap ? b : a));
+      return best.gap > 0.6 ? [best.x, best.z] : [found[0].x, found[0].z];
     }
     const f = grid.nearestFree(0, 0, grid.best);
     return f || [0, 0];
   }
 
+  // an unlucky round (Big mode only): the item pops up right beside a gull that is already standing on the sand
+  luckSpot() {
+    const M = this.mode, s = this.level.spawn, kid = this.kid.pos, grid = this.grid, w = this.world;
+    if (M !== 'big' || this.tut.active || this.tier.n < 2 || this.streak >= 2 || this.lastLuck || Math.random() > LUCK) return null;
+    const gs = this.gulls.filter((g) => g.state === 'roam' && g.walking && g.spinT <= 0 && w.coast(g.pos.x, g.pos.z) > 0.8);
+    if (!gs.length) return null;
+    const g = gs[Math.floor(Math.random() * gs.length)];
+    for (let tries = 0; tries < 40; tries++) {
+      const a = Math.random() * Math.PI * 2, r = 0.8 + Math.random() * 0.7;
+      const x = g.pos.x + Math.cos(a) * r, z = g.pos.z + Math.sin(a) * r;
+      if (!grid.free(x, z, grid.best) || w.coast(x, z) < 0.9 || w.speedAt(x, z) < 0.95) continue;
+      if (Math.hypot(x - kid.x, z - kid.z) < s.near) continue;
+      if (w.toggles.some((t) => t.kind === 'umbrella' && Math.hypot(x - t.x, z - t.z) < 1.6)) continue;
+      return { x, z, g };
+    }
+    return null;
+  }
+  // how much of the shortest-way-through-the-mud time is still forgiven on this beach
+  get slack() {
+    if (this.tut.active) return 1;
+    let s = this.lap ? LAP_SLACK : SLACK[this.beach];
+    if (this.mode === 'little') s = Math.max(s, LITTLE_SLACK);
+    if (this.streak === 2) s = Math.min(1, s + 0.3);     // two lost in a row: forgive more before the third
+    return s;
+  }
+  get terrain() { const L = this.level; return !!(L.mud || L.shallows || L.soft || L.walks); }
+
   spawn() {
     this.clearItem();
     const it = this.item;
-    const [x, z] = this.pickSpot();
+    const luck = this.luckSpot();
+    this.luck = luck ? luck.g : null;
+    this.lastLuck = !!luck;
+    const [x, z] = luck ? [luck.x, luck.z] : this.pickSpot();
     this.lastSpot = [x, z];
     it.shape = (it.shape + 1 + Math.floor(Math.random() * (ITEM_SHAPE_COUNT - 1))) % ITEM_SHAPE_COUNT;
     it.m = itemModel(it.shape);
@@ -187,18 +246,33 @@ export class Game {
 
     // ---- the hidden head start
     const M = this.M, d = this.d, grid = this.grid, kid = this.kid.pos;
-    let len, toggles = 0;
+    // two ways there: the shortest (what a tap on the item walks) and the quickest (round the mud, along a boardwalk)
+    const reaches = (p) => p && Math.hypot(p[p.length - 1][0] - x, p[p.length - 1][1] - z) < 0.3;
+    const closed = this.world.toggles.filter((t) => (t.kind === 'bridge' || t.kind === 'gate') && !t.on).length || 1;
+    let len, toggles = 0, naive;
     const now = grid.path(kid.x, kid.z, x, z);
-    if (now && Math.hypot(now[now.length - 1][0] - x, now[now.length - 1][1] - z) < 0.3) len = grid.length(kid.x, kid.z, now);
+    if (reaches(now)) { len = grid.length(kid.x, kid.z, now); naive = grid.pathTime(kid.x, kid.z, now) / KID_SPEED; }
     else {
-      len = grid.length(kid.x, kid.z, grid.path(kid.x, kid.z, x, z, grid.best));
-      toggles = this.world.toggles.filter((t) => (t.kind === 'bridge' || t.kind === 'gate') && !t.on).length || 1;
+      const p = grid.path(kid.x, kid.z, x, z, grid.best);
+      len = grid.length(kid.x, kid.z, p);
+      toggles = closed;
+      naive = grid.pathTime(kid.x, kid.z, p) / KID_SPEED + M.toggle * toggles;
     }
-    const kidETA = M.reaction + len / KID_SPEED + M.toggle * toggles;
+    let quick = naive;
+    if (this.terrain) {
+      const a = grid.fastPath(kid.x, kid.z, x, z);
+      if (reaches(a)) quick = Math.min(quick, grid.pathTime(kid.x, kid.z, a) / KID_SPEED);
+      if (this.world.toggles.some((t) => (t.kind === 'bridge' || t.kind === 'gate') && !t.on)) {
+        const b = grid.fastPath(kid.x, kid.z, x, z, grid.best);
+        if (reaches(b)) quick = Math.min(quick, grid.pathTime(kid.x, kid.z, b) / KID_SPEED + M.toggle * closed);
+      }
+    }
+    const slack = this.slack;
+    const kidETA = M.reaction + quick + (naive - quick) * slack;
     // later beaches: the gulls are a bit quicker (half as much in Little mode)
-    const quick = 1 + (this.tier.speed - 1) * (this.mode === 'little' ? 0.5 : 1);
-    this.cruise = THREE.MathUtils.lerp(M.cruise[0], M.cruise[1], d) * quick;
-    const walkSpeed = THREE.MathUtils.lerp(M.walk[0], M.walk[1], d) * quick;
+    const faster = 1 + (this.tier.speed - 1) * (this.mode === 'little' ? 0.5 : 1);
+    this.cruise = THREE.MathUtils.lerp(M.cruise[0], M.cruise[1], d) * faster;
+    const walkSpeed = THREE.MathUtils.lerp(M.walk[0], M.walk[1], d) * faster;
     const tutRound = this.tut.active ? ++this.tut.round : 0;
     // the how-to shows a walking gull from the third item on, until one has landed while the child watched
     const showWalker = tutRound >= 3 && !this.tut.done.has('walker');
@@ -210,16 +284,17 @@ export class Game {
     const blocker = tutRound ? null : this.pickBlocker(x, z, now || grid.path(kid.x, kid.z, x, z, grid.best));
     if (blocker) T += 0.4;
     if (this.streak === 2) T += M.mercy;     // two lost in a row: a little extra help before the third
+    T += this.assist;
     if (tutRound === 1) T += 6;              // the how-to: the first item is the kid's for sure
     else if (tutRound === 2) T += 1.5;
     else if (showWalker) T += 2.5;
     const etas = this.gulls.map((g) => (g === blocker ? 99 : g.timeLeft(it, this.cruise) + 0.6));
-    this.spotAt = etas.map((e) => THREE.MathUtils.clamp(T - e, M.minD, 9));
+    this.spotAt = etas.map((e, k) => (this.gulls[k] === this.luck ? 0 : THREE.MathUtils.clamp(T - e, M.minD, 9)));
     for (const g of this.gulls) { g.flyScale = 1; g.walkScale = 1; g.fixedSpot = false; }
     if (tutRound >= 2) this.teachingGull(T, etas, showWalker, walkSpeed);
     // they never all spot it in the same moment: one goes first, the others a beat or two later
     const order = this.spotAt.map((s, k) => k).sort((a, b) => this.spotAt[a] - this.spotAt[b]);
-    order.forEach((k, n) => { if (n) this.spotAt[k] += n * (0.3 + Math.random() * 0.5); });
+    order.forEach((k, n) => { if (n && this.gulls[k] !== this.luck) this.spotAt[k] += n * (0.3 + Math.random() * 0.5); });
     // the gulls keep roaming while they wait, so what counts is when each would arrive: it spots the item just in time
     // for that, from wherever it has wandered to by then (and never wanders closer than it started)
     this.arriveAt = this.spotAt.map((s, k) => s + etas[k]);
@@ -228,6 +303,7 @@ export class Game {
     const byArrive = this.gulls.map((g, k) => k).sort((a, b) => this.arriveAt[a] - this.arriveAt[b]);
     this.reactAt = [];
     byArrive.forEach((k, n) => { this.reactAt[k] = M.spot[0] + Math.random() * 0.15 + n * (M.spot[1] + Math.random() * 0.2); });
+    if (this.luck) this.reactAt[this.gulls.indexOf(this.luck)] = 0.25;
     this.gulls.forEach((g) => {
       g.keepOff = Math.hypot(g.pos.x - x, g.pos.z - z);
       if (g.wp && Math.hypot(g.wp.x - x, g.wp.z - z) < Math.max(2.5, g.keepOff)) g.wp = null;
@@ -237,6 +313,7 @@ export class Game {
     this.phase = 'round';
     for (const g of this.gulls) g.hoverT = 0;
     this.debug = { kidETA: +kidETA.toFixed(2), gullETA: +gullETA.toFixed(2), D: +D.toFixed(2), d: +d.toFixed(2), toggles,
+      naive: +naive.toFixed(2), quick: +quick.toFixed(2), slack, luck: !!this.luck,
       walkers: this.gulls.filter((g) => g.plan.walk).length, gulls: this.gulls.length, tier: this.tier.n, blocker: !!blocker };
   }
 
@@ -256,7 +333,7 @@ export class Game {
     const kidT = (acc / KID_SPEED) + this.M.reaction * 0.5;
     let best = null, bt = 1e9;
     for (const g of this.gulls) {
-      if (g.spinT > 0 || g.state !== 'roam') continue;
+      if (g.spinT > 0 || g.state !== 'roam' || g === this.luck) continue;
       const t = Math.hypot(at[0] - g.pos.x, at[1] - g.pos.z) / (this.cruise * 0.9) + 0.8;
       if (t < kidT - 0.4 && t < bt) { bt = t; best = g; }
     }
@@ -459,9 +536,10 @@ export class Game {
     setTimeout(() => this.audio.laugh(g.voice, g.pan || 0, g.i), 450);
     for (const o of this.gulls) if (o !== g && (o.state === 'chase' || o.state === 'roam' || o.state === 'block')) o.goHome();
     this.kid.stop();
-    this.kid.setMood('wave', 1.6);
+    const unlucky = !!this.luck;
+    this.kid.setMood(unlucky ? 'shrug' : 'wave', 1.6);   // an unlucky one: oh well!
     this.streak++;
-    this.d = Math.max(0, this.d - this.M.loss);
+    if (!unlucky) this.d = Math.max(0, this.d - this.M.loss);
     this.hud.score(this.kidScore, this.streak);
     this.phase = 'after';
     if (this.streak >= 3) {
@@ -652,6 +730,9 @@ export class Game {
       if (this.wait <= 0) {
         if (this.endKind) {
           const k = this.endKind; this.endKind = null;
+          // a beach the gulls keep winning, even with them as slow as they go: a little more head start each time,
+          // given back as the child starts winning beaches again
+          this.assist = k === 'lost' ? Math.min(3, this.assist + 0.7) : Math.max(0, this.assist - 0.7);
           this.phase = 'beachEnd';
           this.hud.fade(() => this.loadBeach(k === 'won' ? this.beach + 1 : this.beach));
         } else if (!playing || ending) this.phase = 'over';

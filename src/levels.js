@@ -6,6 +6,12 @@
 //         deco (shell, star, weed, bucket)
 // stream: a channel of water across the sand (blocks the kid; bridges cross it)
 // pools:  tide pools (block the kid)
+// Slow and fast ground (the route puzzle): the kid's tap walks the shortest way, but the shortest way is not always the
+// quickest. Each is a list of blobs { x, z, rx, rz, a } (a: turn in radians).
+//   mud       sticky and very slow (less than half speed)
+//   shallows  water just deep enough to splash through, slowly; a shallow ford can cross a stream without the bridge
+//   soft      soft dune sand, a bit slow
+//   walks     boardwalks [{ pts: [[x, z], ...], w }]: wooden paths, faster than sand
 // spawn:  where the item likes to appear. far(x, z) is beyond the middle line, seen from the kid's corner.
 // gulls:  where each gull circles while it waits (out over the water); always at least 3. Wind on the windy beach.
 // First Beach is also the how-to: it has one umbrella so the coach can show tapping.
@@ -36,8 +42,10 @@ export const LEVELS = [
       { t: 'castle', x: 3.8, z: -4.4 }, { t: 'castle', x: 4.8, z: -5.3 },
       { t: 'palm', x: -2.2, z: -2.8 }, { t: 'palm', x: 2.6, z: 2.4, seed: 2 },
       { t: 'rock', x: -4.6, z: -1.4, r: 0.5 }, { t: 'rock', x: 0.8, z: -5.0, r: 0.45 },
-      { t: 'deco', k: 'star', x: 1.8, z: 4.4 }, { t: 'deco', k: 'shell', x: -3.4, z: -4.6 }, { t: 'deco', k: 'bucket', x: -1.0, z: 1.6 },
+      { t: 'deco', k: 'star', x: 1.8, z: 4.4 }, { t: 'deco', k: 'shell', x: -3.4, z: -4.6 }, { t: 'deco', k: 'bucket', x: -1.0, z: 2.0 },
     ],
+    // the nearer gap in the wall is all mud; the far gap is clean sand
+    mud: [{ x: -1.75, z: 0.75, rx: 1.5, rz: 1.0, a: 0.83 }, { x: 2.0, z: 0.5, rx: 1.4, rz: 0.95, a: 0.4 }, { x: -3.6, z: -2.6, rx: 1.2, rz: 0.85, a: -0.5 }],
     spawn: { near: 4, far: 9, prefer: far(-0.5), preferChance: 0.75 },
   },
   {
@@ -49,8 +57,11 @@ export const LEVELS = [
       { t: 'bridge', x: 0.1, z: 0.25, len: 2.7 },
       { t: 'rock', x: 2.6, z: 1.6, r: 0.5 }, { t: 'rock', x: -3.6, z: -2.4, r: 0.55 }, { t: 'rock', x: -0.8, z: -4.6, r: 0.45 },
       { t: 'palm', x: 4.6, z: 0.6, seed: 1 },
-      { t: 'deco', k: 'weed', x: -2.0, z: 3.0 }, { t: 'deco', k: 'star', x: -4.6, z: -0.6 }, { t: 'deco', k: 'shell', x: 2.0, z: -4.0 },
+      { t: 'deco', k: 'weed', x: -2.0, z: 3.0 }, { t: 'deco', k: 'star', x: -4.6, z: -0.6 }, { t: 'deco', k: 'shell', x: 2.0, z: -4.4 },
     ],
+    // a shallow ford across the stream: no bridge to tap, but splashing across is slow
+    shallows: [{ x: 2.95, z: -2.8, rx: 1.45, rz: 0.62, a: 0.69 }],
+    mud: [{ x: -2.6, z: -1.2, rx: 1.4, rz: 0.95, a: 0.7 }, { x: 1.6, z: 2.4, rx: 1.0, rz: 0.75, a: -0.8 }],
     spawn: { near: 4, far: 9.5, prefer: far(-1.6), preferChance: 0.8 },
   },
   {
@@ -61,8 +72,11 @@ export const LEVELS = [
       { t: 'umbrella', x: -2.0, z: 0.4, open: false, c: 0 }, { t: 'umbrella', x: 0.6, z: -2.4, open: false, c: 1 },
       { t: 'umbrella', x: -3.4, z: -3.6, open: false, c: 2 },
       { t: 'rock', x: 1.6, z: 1.8, r: 0.5 }, { t: 'castle', x: -0.6, z: 3.2 }, { t: 'castle', x: 3.0, z: -0.8 },
-      { t: 'deco', k: 'bucket', x: -1.4, z: -1.2 }, { t: 'deco', k: 'star', x: 2.6, z: -3.6 }, { t: 'deco', k: 'shell', x: -4.4, z: 1.2 },
+      { t: 'deco', k: 'bucket', x: -0.7, z: -2.9 }, { t: 'deco', k: 'star', x: 2.6, z: -3.6 }, { t: 'deco', k: 'shell', x: -4.4, z: 1.2 },
     ],
+    // a fast boardwalk up the middle, soft dunes on either side of it
+    walks: [{ pts: [[3.7, 2.3], [0.6, -0.2], [-3.2, -1.6]], w: 0.8 }],
+    soft: [{ x: -2.8, z: 2.2, rx: 1.6, rz: 1.0, a: -0.6 }, { x: 1.8, z: -3.9, rx: 1.5, rz: 0.95, a: -0.7 }],
     spawn: { near: 4, far: 9 },
   },
   {
@@ -77,6 +91,10 @@ export const LEVELS = [
       { t: 'rock', x: 0.4, z: -0.6, r: 0.45 }, { t: 'rock', x: -1.6, z: -3.8, r: 0.5 },
       { t: 'deco', k: 'shell', x: 4.8, z: 1.4 }, { t: 'deco', k: 'star', x: -2.6, z: -1.6 }, { t: 'deco', k: 'weed', x: 1.6, z: -4.4 },
     ],
+    // a boardwalk from the bridge to the gate, with mud beside it and soft dunes beyond the fence
+    walks: [{ pts: [[0.7, 0.2], [-1.4, -1.4]], w: 0.8 }],
+    mud: [{ x: -1.9, z: 1.0, rx: 1.3, rz: 0.95, a: 0.8 }, { x: 1.0, z: -1.9, rx: 1.3, rz: 0.95, a: 0.8 }],
+    soft: [{ x: -1.2, z: -5.6, rx: 1.7, rz: 1.0, a: 0.3 }, { x: -5.6, z: -1.4, rx: 1.0, rz: 1.6, a: 0.2 }],
     spawn: { near: 4, far: 10, prefer: far(-4.4), preferChance: 0.7 },
   },
   {
@@ -93,6 +111,10 @@ export const LEVELS = [
       { t: 'palm', x: 3.6, z: 0.6 }, { t: 'rock', x: 1.6, z: 3.2, r: 0.5 }, { t: 'castle', x: -2.6, z: -5.0 },
       { t: 'deco', k: 'star', x: 3.0, z: -2.0 }, { t: 'deco', k: 'shell', x: -5.0, z: -3.8 }, { t: 'deco', k: 'bucket', x: 2.6, z: 2.0 },
     ],
+    // all of it: a ford, mud and soft dunes
+    shallows: [{ x: -2.7, z: 2.7, rx: 1.4, rz: 0.6, a: 0.86 }],
+    mud: [{ x: -0.3, z: -2.7, rx: 1.3, rz: 0.9, a: 0.5 }, { x: 2.6, z: -4.4, rx: 1.2, rz: 0.8, a: -0.6 }, { x: -5.0, z: 0.9, rx: 1.0, rz: 0.75, a: 0.9 }],
+    soft: [{ x: -4.8, z: -3.4, rx: 1.3, rz: 0.9, a: 0.5 }],
     spawn: { near: 4, far: 10, prefer: far(-1.8), preferChance: 0.75 },
   },
 ];

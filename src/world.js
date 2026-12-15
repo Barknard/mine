@@ -3,10 +3,13 @@
 // can the kid stand here, and what tall things must a gull fly round.
 import * as THREE from 'three';
 import { toon, bakeable, bakedToon, bakeGroups, concatGeometries } from './toon.js';
-import { rockModel, castleModel, umbrellaModel, palmModel, bridgeModel, fenceModel, gateModel, lifeguardModel, decoModel } from './models.js';
+import { rockModel, castleModel, umbrellaModel, palmModel, bridgeModel, fenceModel, gateModel, lifeguardModel, decoModel, boardwalkModel } from './models.js';
 
 export const WATER_Y = 0;
 export const KID_R = 0.26;
+// How fast the kid walks on each kind of ground (1 is plain sand). Gulls are light and patter over all of it.
+export const GROUND_SPEED = { wood: 1.6, sand: 1, soft: 0.62, water: 0.45, mud: 0.36 };
+const WADE_DEEP = -0.09;    // how far below the surface the sand is in the shallows you can wade
 const EXT = 11;          // the sand mesh and the height texture cover -EXT..EXT
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
@@ -54,12 +57,67 @@ export class World {
       const d = Math.hypot((x - p.x) / p.rx, (z - p.z) / p.rz);
       h = Math.min(h, -0.3 + (h + 0.3) * smooth(0.55, 1.15, d));
     }
+    if (L && L.soft) h += 0.16 * (1 - smooth(0.25, 1.15, this.patch(L.soft, x, z)));
+    if (L && L.mud) h -= 0.025 * (1 - smooth(0.7, 1.05, this.patch(L.mud, x, z)));
+    // shallows: the sand dips (or a stream bed rises) to just under the water, so you can wade across
+    if (L && L.shallows) { const k = smooth(0.8, 1.2, this.patch(L.shallows, x, z)); h = WADE_DEEP + (h - WADE_DEEP) * k; }
     return h;
+  }
+  // how far (x, z) is into the nearest patch of a list of soft blobs: under 1 is inside. Each blob is an ellipse
+  // { x, z, rx, rz, a } with a gently wobbly edge so it looks like it formed there
+  patch(list, x, z) {
+    let best = 9;
+    for (const p of list) {
+      const a = p.a || 0, c = Math.cos(a), s = Math.sin(a), dx = x - p.x, dz = z - p.z;
+      const u = (dx * c + dz * s) / p.rx, v = (-dx * s + dz * c) / p.rz;
+      const d = Math.hypot(u, v) * (1 + 0.07 * Math.sin(3 * Math.atan2(v, u) + p.x * 2.1) + 0.04 * Math.sin(5 * Math.atan2(v, u) + p.z));
+      if (d < best) best = d;
+    }
+    return best;
+  }
+  // standing on a boardwalk (pad: a little more or less than its edge)
+  onWalk(x, z, pad = 0) {
+    const L = this.level;
+    if (!L || !L.walks) return false;
+    for (const w of L.walks) for (let i = 0; i < w.pts.length - 1; i++) {
+      const s = segDist(x, z, w.pts[i][0], w.pts[i][1], w.pts[i + 1][0], w.pts[i + 1][1]);
+      if (s.d < (w.w || 0.8) / 2 + pad) return true;
+    }
+    return false;
+  }
+  // in the shallows, where the kid can wade
+  wading(x, z) {
+    const L = this.level;
+    return !!(L && L.shallows) && this.patch(L.shallows, x, z) < 1.12 && this.heightAt(x, z) > WADE_DEEP - 0.07;
+  }
+  // what the kid is walking on here: wood, water, mud, soft or sand
+  groundKind(x, z) {
+    for (const t of this.toggles) if (t.kind === 'bridge' && t.v > 0.98 && this.onDeck(t, x, z, 0)) return 'wood';
+    const L = this.level;
+    if (!L) return 'sand';
+    if (this.onWalk(x, z)) return 'wood';
+    if (L.shallows && this.patch(L.shallows, x, z) < 1.0 && this.heightAt(x, z) < 0.02) return 'water';
+    if (L.mud && this.patch(L.mud, x, z) < 1.0) return 'mud';
+    if (L.soft && this.patch(L.soft, x, z) < 0.95) return 'soft';
+    return 'sand';
+  }
+  // how fast the kid walks here (1 on plain sand), easing across the edges between kinds of ground
+  speedAt(x, z) {
+    const L = this.level;
+    if (!L) return 1;
+    for (const t of this.toggles) if (t.kind === 'bridge' && t.v > 0.98 && this.onDeck(t, x, z, 0)) return 1;
+    if (L.walks && this.onWalk(x, z)) return GROUND_SPEED.wood;
+    let s = 1;
+    if (L.shallows) s = Math.min(s, GROUND_SPEED.water + (1 - GROUND_SPEED.water) * smooth(0.85, 1.12, this.patch(L.shallows, x, z)));
+    if (L.mud) s = Math.min(s, GROUND_SPEED.mud + (1 - GROUND_SPEED.mud) * smooth(0.9, 1.08, this.patch(L.mud, x, z)));
+    if (L.soft) s = Math.min(s, GROUND_SPEED.soft + (1 - GROUND_SPEED.soft) * smooth(0.8, 1.05, this.patch(L.soft, x, z)));
+    return s;
   }
   // the ground a walker stands on: the bridge deck counts when it is down
   groundAt(x, z) {
     const h = this.heightAt(x, z);
     for (const t of this.toggles) if (t.kind === 'bridge' && t.v > 0.98 && this.onDeck(t, x, z, 0)) return Math.max(h, t.y + 0.16);
+    if (this.level && this.level.walks && this.onWalk(x, z, 0.05)) return Math.max(h, 0.02) + 0.07;
     return h;
   }
   streamDist(x, z) {
@@ -84,9 +142,10 @@ export class World {
       if (t.kind === 'bridge' && t.v > 0.98 && this.onDeck(t, x, z, -0.12)) return true;
     }
     if (this.coast(x, z) < 0.25) return false;
-    const r = KID_R * 0.7;
-    if (this.heightAt(x, z) < 0.045 || this.heightAt(x + r, z) < 0.03 || this.heightAt(x - r, z) < 0.03 ||
-      this.heightAt(x, z + r) < 0.03 || this.heightAt(x, z - r) < 0.03) return false;
+    const r = KID_R * 0.7, L = this.level;
+    const wet = (px, pz, lim) => this.heightAt(px, pz) < lim && !(L.shallows && this.wading(px, pz));
+    if (!(L.walks && this.onWalk(x, z, -0.1)) &&
+      (wet(x, z, 0.045) || wet(x + r, z, 0.03) || wet(x - r, z, 0.03) || wet(x, z + r, 0.03) || wet(x, z - r, 0.03))) return false;
     for (const b of this.kidBlocks) if ((x - b.x) ** 2 + (z - b.z) ** 2 < (b.r + KID_R) ** 2) return false;
     const f = this.fence;
     if (f) {
@@ -109,6 +168,7 @@ export class World {
     this.updateHeightTexture();
     for (const th of level.things) this.addThing(th);
     if (level.fence) this.addFence(level.fence);
+    if (level.walks) for (const w of level.walks) this.addWalk(w);
     // grass tufts along the top of the beach, out of the way
     this.addTufts();
     this.batchStatics();
@@ -240,6 +300,22 @@ export class World {
     this.gate = t;
   }
 
+  // a boardwalk: planks every 0.24 along its line, each at the height of the sand (or water) under it
+  addWalk(w) {
+    const planks = [];
+    for (let i = 0; i < w.pts.length - 1; i++) {
+      const [ax, az] = w.pts[i], [bx, bz] = w.pts[i + 1];
+      const len = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.round(len / 0.24)), a = Math.atan2(bx - ax, bz - az);
+      for (let k = i ? 1 : 0; k <= n; k++) {
+        const x = ax + (bx - ax) * k / n, z = az + (bz - az) * k / n;
+        planks.push({ x, z, a, y: Math.max(this.heightAt(x, z), 0.02) + 0.04 });
+      }
+    }
+    const o = boardwalkModel(planks, w.w || 0.8);
+    o.traverse((m) => { if (m.isMesh) m.castShadow = false; });
+    this.group.add(o);
+  }
+
   addTufts() {
     const mat = toon(0x8cc665, { side: THREE.DoubleSide }), dark = toon(0x5e9a4a, { side: THREE.DoubleSide });
     const blade = new THREE.ConeGeometry(0.05, 0.4, 3).translate(0, 0.2, 0);
@@ -274,7 +350,9 @@ export class World {
     const p = geo.attributes.position;
     const col = new Float32Array(p.count * 3);
     const dry = new THREE.Color(0xe9cf96), damp = new THREE.Color(0xd2b47a), wet = new THREE.Color(0xb9965e),
-      under = new THREE.Color(0xc9b07a), c = new THREE.Color();
+      under = new THREE.Color(0xc9b07a), c = new THREE.Color(), tmp = new THREE.Color(),
+      mud = new THREE.Color(0x6e4c2e), mudEdge = new THREE.Color(0x977048), mudWet = new THREE.Color(0x8b7560),
+      soft = new THREE.Color(0xf6e3b4), softDark = new THREE.Color(0xe2c78c);
     for (let i = 0; i < p.count; i++) {
       const x = p.getX(i), z = p.getZ(i);
       const h = this.heightAt(x, z);
@@ -283,6 +361,22 @@ export class World {
       else if (h > 0.05) c.copy(damp).lerp(dry, (h - 0.05) / 0.11);
       else if (h > 0) c.copy(wet).lerp(damp, h / 0.05);
       else c.copy(under).lerp(wet, Math.max(0, 1 + h / 0.25));
+      const L = this.level;
+      if (L.soft) {
+        // pale, dry, wind-rippled dune sand
+        const k = 1 - smooth(0.7, 1.05, this.patch(L.soft, x, z));
+        if (k > 0) { tmp.copy(soft).lerp(softDark, Math.sin(x * 7 + z * 5 + Math.sin(z * 3) * 1.5) > 0.55 ? 1 : 0); c.lerp(tmp, k); }
+      }
+      if (L.mud) {
+        // brown mud, darker and wetter in the middle, with a few shiny puddles
+        const d = this.patch(L.mud, x, z);
+        if (d < 1.06) {
+          tmp.copy(mudEdge).lerp(mud, smooth(0.95, 0.55, d));
+          const pud = Math.sin(x * 4.1 + 1.3) * Math.sin(z * 3.7 - 0.4);
+          if (d < 0.8 && pud > 0.72) tmp.copy(mudWet);
+          c.lerp(tmp, 1 - smooth(0.97, 1.06, d));
+        }
+      }
       // a few darker speckles so the sand is not flat
       const sp = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
       const f = 1 - (sp - Math.floor(sp)) * 0.05;

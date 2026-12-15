@@ -5,6 +5,7 @@ import { World } from './world.js';
 import { Grid } from './grid.js';
 import { Kid } from './kid.js';
 import { Game } from './game.js';
+import { Trail } from './trail.js';
 import { GameAudio } from './audio.js';
 import { Hud, Fx } from './hud.js';
 import { Daylight } from './daylight.js';
@@ -52,6 +53,7 @@ const kid = new Kid(scene, world, grid, audio);
 const hud = new Hud();
 const fx = new Fx(scene);
 const game = new Game({ scene, world, grid, kid, audio, hud, fx });
+const trail = new Trail(scene, world);
 game.setMode(store.data.mode);
 step(0.85);
 game.loadBeach(0);
@@ -101,6 +103,9 @@ function layout() {
 layout();
 window.addEventListener('resize', layout);
 window.addEventListener('orientationchange', () => setTimeout(layout, 200));
+// the game fills the whole screen: follow every change of size (full screen, phone toolbars coming and going)
+for (const t of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(t, () => { layout(); setTimeout(layout, 250); });
+if (window.visualViewport) window.visualViewport.addEventListener('resize', layout);
 
 // ---------------- screens around the game
 const goodnight = new Goodnight();
@@ -163,6 +168,7 @@ function walk(x, z) {
   if (!kid.walkTo(x, z)) { if (game.paused) game.onWalk(); return; }
   {
     game.onWalk();
+    trail.show(kid.pos.x, kid.pos.z, kid.path);
     const g = kid.goal;
     marker.position.set(g[0], world.groundAt(g[0], g[1]) + 0.03, g[1]);
     markerT = 0;
@@ -257,6 +263,7 @@ function loop(now) {
   if (!game.paused) kid.update(dt, time);
   game.update(dt, time, { playing: game.running, ending });
   fx.update(dt);
+  trail.update(dt, kid.remaining(), kid.moving);
   audio.windTick(time);
   markerT += dt;
   marker.material.opacity = markerT < 0.6 ? 0.5 * (1 - markerT / 0.6) : 0;

@@ -27,6 +27,7 @@ export class Kid {
     this.holding = null;                 // the item's root while cheering
     this.slipT = 0;                      // sliding and spinning on poop
     this.avoid = [];                     // gulls on the sand to step round: [{ x, z }]
+    this.ground = 'sand';                // what is underfoot: sand, soft, wood, mud or water
   }
   get busy() { return this.slipT > 0 || this.mood === 'wipe'; }
 
@@ -91,7 +92,8 @@ export class Kid {
       }
       if (d < (ax || az ? 0.22 : 0.06)) { this.path.shift(); if (!this.path.length) this.goal = null; }
       else {
-        want = KID_SPEED * Math.min(1, 0.35 + d * 1.2 + (this.path.length > 1 ? 1 : 0));
+        // mud and water slow the kid down, a boardwalk speeds them up
+        want = KID_SPEED * this.world.speedAt(this.pos.x, this.pos.z) * Math.min(1, 0.35 + d * 1.2 + (this.path.length > 1 ? 1 : 0));
         const target = Math.atan2(dx, dz);
         let da = target - this.heading;
         while (da > Math.PI) da -= Math.PI * 2;
@@ -123,8 +125,10 @@ export class Kid {
 
     // walk cycle
     const s = Math.min(1, this.speed / KID_SPEED);
+    const slow = this.ground === 'mud' || this.ground === 'water';
     this.phase += dt * (4 + 7 * s) * (s > 0.05 ? 1 : 0);
-    const sw = Math.sin(this.phase * 1.5) * 0.65 * s;
+    // in mud or water the steps are big and slow, knees up (the speed is low, so the swing is scaled back up)
+    const sw = Math.sin(this.phase * 1.5) * 0.65 * (slow && s > 0.05 ? Math.min(1, s * 2.2) : s);
     const m = this.m;
     m.legs[0].rotation.x = sw; m.legs[1].rotation.x = -sw;
     m.arms[0].rotation.x = -sw * 0.8; m.arms[1].rotation.x = sw * 0.8;
@@ -136,8 +140,8 @@ export class Kid {
     const stepIdx = Math.floor(this.phase * 1.5 / Math.PI);
     if (s > 0.25 && stepIdx !== this.lastStep) {
       this.lastStep = stepIdx;
-      const wood = this.world.toggles.some((t) => t.kind === 'bridge' && t.v > 0.98 && this.world.onDeck(t, this.pos.x, this.pos.z, 0));
-      this.audio.step(wood);
+      this.ground = this.world.groundKind(this.pos.x, this.pos.z);
+      this.audio.step(this.ground);
     }
 
     // idle: a little breathing sway and a look around

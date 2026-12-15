@@ -413,3 +413,17 @@ export function decoModel(kind, seed = 0) {
     }
   }, 0.012);
 }
+
+// a boardwalk: wooden planks laid along a path across the sand (planks: [{ x, y, z, a }] in beach space, a = the walk's
+// heading), with a short post at each side every few planks
+export function boardwalkModel(planks, width = 0.8) {
+  return built((pb, m) => {
+    planks.forEach((p, k) => {
+      pb.add(box(width, 0.06, 0.2), k % 2 ? m.wood : m.woodDark, p.x, p.y, p.z, 0, p.a, (k % 3 - 1) * 0.012);
+      if (k % 6 === 0 || k === planks.length - 1) for (const s of [-1, 1]) {
+        const ox = Math.cos(p.a) * s * (width / 2 + 0.04), oz = -Math.sin(p.a) * s * (width / 2 + 0.04);
+        pb.add(cyl(0.045, 0.05, 0.22, 7), m.woodDark, p.x + ox, p.y + 0.02, p.z + oz);
+      }
+    });
+  }, 0.014);
+}
