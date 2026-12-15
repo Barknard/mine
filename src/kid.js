@@ -1,0 +1,211 @@
+// The kid: walks the path a tap gives, turns smoothly, swings arms and legs, and steps with a sound that matches the
+// ground (sand, or wood on a bridge). Can hold the item up for a little cheer, or wave at the gulls. Steps round
+// gulls on the sand instead of walking through them, slips and spins on gull poop, and wipes their eyes when a gull
+// gets them.
+import * as THREE from 'three';
+import { kidModel } from './models.js';
+
+export const KID_SPEED = 2.4;   // world units a second
+const wrapA = (a) => { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; };
+
+export class Kid {
+  constructor(scene, world, grid, audio) {
+    this.world = world; this.grid = grid; this.audio = audio;
+    this.m = kidModel();
+    this.root = this.m.root;
+    this.root.traverse((o) => { if (o.isMesh && o !== this.m.shadow) o.castShadow = true; });
+    scene.add(this.root);
+    this.pos = new THREE.Vector3();
+    this.heading = Math.PI * 1.25;
+    this.speed = 0;
+    this.path = [];
+    this.goal = null;
+    this.phase = 0;
+    this.lastStep = 0;
+    this.mood = null; this.moodT = 0;   // 'cheer' | 'wave' | 'shrug'
+    this.holding = null;                 // the item's root while cheering
+    this.slipT = 0;                      // sliding and spinning on poop
+    this.avoid = [];                     // gulls on the sand to step round: [{ x, z }]
+  }
+  get busy() { return this.slipT > 0 || this.mood === 'wipe'; }
+
+  // slid on a splat: carries on a little the way it was going, spinning round
+  slip() {
+    if (this.slipT > 0) return;
+    this.slipT = 0.85;
+    const v = Math.max(this.speed, 1.2) * 1.25;
+    this.slideX = Math.sin(this.heading) * v; this.slideZ = Math.cos(this.heading) * v;
+    this.mood = null;
+  }
+
+  place(x, z) {
+    const p = this.grid.nearestFree(x, z) || [x, z];
+    this.pos.set(p[0], this.world.groundAt(p[0], p[1]), p[1]);
+    this.path = []; this.goal = null; this.speed = 0;
+    this.heading = Math.atan2(-1, -1);   // facing up the beach, toward the gulls
+    this.mood = null;
+    this.sync();
+  }
+
+  // walk to (x, z); returns false if there is no way there
+  walkTo(x, z) {
+    const p = this.grid.path(this.pos.x, this.pos.z, x, z);
+    if (!p || !p.length) return false;
+    this.path = p;
+    this.goal = p[p.length - 1];
+    return true;
+  }
+  stop() { this.path = []; this.goal = null; }
+  get moving() { return this.path.length > 0; }
+
+  // how far there is still to walk
+  remaining() {
+    if (!this.path.length) return 0;
+    return this.grid.length(this.pos.x, this.pos.z, this.path);
+  }
+
+  // re-plan after a bridge or gate changes (the old path may now cross water)
+  replan() { if (this.goal) { const g = this.goal; if (!this.walkTo(g[0], g[1])) this.stop(); } }
+
+  setMood(m, t = 1.6) { this.mood = m; this.moodT = t; }
+
+  update(dt, time) {
+    if (this.slipT > 0) return this.slipping(dt, time);
+    // follow the path
+    let want = 0;
+    let ax = 0, az = 0;                  // a nudge sideways round a gull on the sand
+    if (this.path.length && !this.mood) {
+      const p = this.path[0];
+      const dx = p[0] - this.pos.x, dz = p[1] - this.pos.z, d = Math.hypot(dx, dz);
+      for (const o of this.avoid) {
+        const ox = o.x - this.pos.x, oz = o.z - this.pos.z, od = Math.hypot(ox, oz);
+        if (od > 0.85 || od < 1e-3) continue;
+        const ahead = (ox * dx + oz * dz) / Math.max(d, 1e-3);
+        if (ahead < -0.15) continue;
+        // step to the side the gull is not on, harder the closer it is
+        const side = Math.sign(ox * dz - oz * dx) || 1;
+        const k = (0.85 - od) / 0.85 * 1.6;
+        ax += (dz / Math.max(d, 1e-3)) * side * k - ox / od * k * 0.6;
+        az += (-dx / Math.max(d, 1e-3)) * side * k - oz / od * k * 0.6;
+      }
+      if (d < (ax || az ? 0.22 : 0.06)) { this.path.shift(); if (!this.path.length) this.goal = null; }
+      else {
+        want = KID_SPEED * Math.min(1, 0.35 + d * 1.2 + (this.path.length > 1 ? 1 : 0));
+        const target = Math.atan2(dx, dz);
+        let da = target - this.heading;
+        while (da > Math.PI) da -= Math.PI * 2;
+        while (da < -Math.PI) da += Math.PI * 2;
+        this.heading += da * Math.min(1, dt * 12);
+        // slow down for sharp turns, so the walk looks careful rather than skating
+        want *= 1 - Math.min(0.7, Math.abs(da) / Math.PI);
+      }
+    }
+    this.speed += (want - this.speed) * Math.min(1, dt * 10);
+    if (this.speed > 0.01 && this.path.length) {
+      const p = this.path[0];
+      let dx = p[0] - this.pos.x, dz = p[1] - this.pos.z, d = Math.hypot(dx, dz);
+      if (ax || az) { dx = dx / d + ax; dz = dz / d + az; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l; d = Math.max(d, 0.3); }
+      else { dx /= d; dz /= d; }
+      const step = Math.min(d, this.speed * dt);
+      const nx = this.pos.x + dx * step, nz = this.pos.z + dz * step;
+      if (ax || az) this.heading += wrapA(Math.atan2(dx, dz) - this.heading) * Math.min(1, dt * 8);
+      // never step into water or a rock, even if the world changed under the path
+      const g = this.grid;
+      if (g.free(nx, nz) || !g.free(this.pos.x, this.pos.z)) { this.pos.x = nx; this.pos.z = nz; this.blocked = 0; }
+      else if (g.free(nx, this.pos.z)) this.pos.x = nx;          // slide along the edge
+      else if (g.free(this.pos.x, nz)) this.pos.z = nz;
+      else if (++this.blocked > 3) { this.blocked = 0; this.stop(); }
+      else this.replan();
+    } else if (!this.path.length) this.speed *= 0.8;
+    const gy = this.world.groundAt(this.pos.x, this.pos.z);
+    this.pos.y += (gy - this.pos.y) * Math.min(1, dt * 14);
+
+    // walk cycle
+    const s = Math.min(1, this.speed / KID_SPEED);
+    this.phase += dt * (4 + 7 * s) * (s > 0.05 ? 1 : 0);
+    const sw = Math.sin(this.phase * 1.5) * 0.65 * s;
+    const m = this.m;
+    m.legs[0].rotation.x = sw; m.legs[1].rotation.x = -sw;
+    m.arms[0].rotation.x = -sw * 0.8; m.arms[1].rotation.x = sw * 0.8;
+    m.arms[0].rotation.z = -0.35; m.arms[1].rotation.z = 0.35;
+    m.body.position.y = Math.abs(Math.cos(this.phase * 1.5)) * 0.05 * s;
+    m.body.rotation.z = Math.sin(this.phase * 1.5) * 0.05 * s;
+    m.head.rotation.y = 0; m.head.rotation.x = 0;
+    // a footstep on each swing
+    const stepIdx = Math.floor(this.phase * 1.5 / Math.PI);
+    if (s > 0.25 && stepIdx !== this.lastStep) {
+      this.lastStep = stepIdx;
+      const wood = this.world.toggles.some((t) => t.kind === 'bridge' && t.v > 0.98 && this.world.onDeck(t, this.pos.x, this.pos.z, 0));
+      this.audio.step(wood);
+    }
+
+    // idle: a little breathing sway and a look around
+    if (s < 0.05 && !this.mood) {
+      m.body.position.y = Math.sin(time * 2.2) * 0.008;
+      m.head.rotation.y = Math.sin(time * 0.7) * 0.25;
+    }
+
+    if (this.mood) {
+      this.moodT -= dt;
+      const t = time * 9;
+      if (this.mood === 'cheer') {
+        // hops on the spot holding the item high
+        m.body.position.y = Math.abs(Math.sin(t * 0.7)) * 0.16;
+        m.arms[0].rotation.z = -2.7; m.arms[1].rotation.z = 2.7;
+        m.arms[0].rotation.x = m.arms[1].rotation.x = 0;
+        m.legs[0].rotation.x = m.legs[1].rotation.x = 0;
+        if (this.holding) this.holding.position.set(this.pos.x, this.pos.y + 1.25 + m.body.position.y, this.pos.z);
+      } else if (this.mood === 'wave') {
+        // waves bye-bye at the gull flying off with it: no tears, just a wave
+        m.arms[1].rotation.z = 2.4 + Math.sin(t) * 0.45;
+        m.head.rotation.x = -0.25;
+      } else if (this.mood === 'shrug') {
+        const k = Math.sin(Math.min(1, (1.6 - this.moodT) * 2) * Math.PI);
+        m.arms[0].rotation.z = -0.35 - k * 0.9; m.arms[1].rotation.z = 0.35 + k * 0.9;
+        m.body.position.y = -k * 0.03;
+        m.head.rotation.z = k * 0.15;
+      } else if (this.mood === 'wipe') {
+        // both hands rubbing the eyes, head shaking
+        m.arms[0].rotation.x = m.arms[1].rotation.x = -2.2 + Math.sin(t * 1.3) * 0.25;
+        m.arms[0].rotation.z = -0.5; m.arms[1].rotation.z = 0.5;
+        m.head.rotation.y = Math.sin(t * 0.9) * 0.35;
+        m.legs[0].rotation.x = m.legs[1].rotation.x = 0;
+      } else if (this.mood === 'dance') {
+        m.body.rotation.z = Math.sin(t * 0.6) * 0.22;
+        m.body.position.y = Math.abs(Math.sin(t * 0.6)) * 0.12;
+        m.arms[0].rotation.z = -1.6 - Math.sin(t * 0.6) * 0.8; m.arms[1].rotation.z = 1.6 - Math.sin(t * 0.6) * 0.8;
+        this.heading += dt * 3;
+      }
+      if (this.moodT <= 0) { this.mood = null; m.head.rotation.z = 0; m.body.rotation.z = 0; }
+    }
+    this.sync();
+    return true;
+  }
+
+  // spinning on a splat: slides on, slowing, arms out, then picks the walk back up
+  slipping(dt, time) {
+    this.slipT -= dt;
+    const k = Math.max(0, this.slipT / 0.85);
+    const nx = this.pos.x + this.slideX * k * dt, nz = this.pos.z + this.slideZ * k * dt;
+    const g = this.grid;
+    if (g.free(nx, nz)) { this.pos.x = nx; this.pos.z = nz; }
+    this.heading += dt * 13 * k + dt * 2;
+    this.speed = 0;
+    const gy = this.world.groundAt(this.pos.x, this.pos.z);
+    this.pos.y += (gy - this.pos.y) * Math.min(1, dt * 14);
+    const m = this.m;
+    m.arms[0].rotation.z = -1.5; m.arms[1].rotation.z = 1.5;
+    m.arms[0].rotation.x = m.arms[1].rotation.x = 0;
+    m.legs[0].rotation.x = 0.4; m.legs[1].rotation.x = -0.4;
+    m.body.rotation.z = Math.sin(time * 20) * 0.18 * k;
+    m.body.position.y = 0;
+    if (this.slipT <= 0) { this.slipT = 0; m.body.rotation.z = 0; this.replan(); }
+    this.sync();
+    return true;
+  }
+
+  sync() {
+    this.root.position.copy(this.pos);
+    this.root.rotation.y = this.heading;
+  }
+}

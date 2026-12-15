@@ -1,0 +1,348 @@
+// The beach: the island's sand (height, wet edges), the sea and streams (one water surface with foam where it is
+// shallow), and every thing on the sand for the current level. Also answers the two questions the game keeps asking:
+// can the kid stand here, and what tall things must a gull fly round.
+import * as THREE from 'three';
+import { toon } from './toon.js';
+import { rockModel, castleModel, umbrellaModel, palmModel, bridgeModel, fenceModel, gateModel, lifeguardModel, decoModel } from './models.js';
+
+export const WATER_Y = 0;
+export const KID_R = 0.26;
+const EXT = 11;          // the sand mesh and the height texture cover -EXT..EXT
+const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+function segDist(px, pz, ax, az, bx, bz) {
+  const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+  let t = l2 ? ((px - ax) * dx + (pz - az) * dz) / l2 : 0;
+  t = Math.max(0, Math.min(1, t));
+  const x = ax + dx * t, z = az + dz * t;
+  return { d: Math.hypot(px - x, pz - z), t, x, z };
+}
+
+export class World {
+  constructor(scene) {
+    this.scene = scene;
+    this.group = new THREE.Group();
+    scene.add(this.group);
+    this.level = null;
+    this.toggles = [];
+    this.kidBlocks = [];      // circles the kid walks round: {x, z, r}
+    this.gullBlocks = [];     // tall things the gulls fly round: {x, z, r, h, on()}
+    this.sandMat = toon(0xffffff, { vertexColors: true });
+    this.water = this.makeWater();
+    scene.add(this.water);
+  }
+
+  // ---------------------------------------------------------------- shape of the land
+  coast(x, z) {
+    const r = Math.pow(x ** 4 + z ** 4, 0.25);
+    const a = Math.atan2(z, x);
+    return 7.05 + 0.32 * Math.sin(3 * a + 1) + 0.18 * Math.sin(5 * a + 2.3) - r;
+  }
+  baseHeight(x, z) {
+    const c = this.coast(x, z);
+    const n = 0.035 * Math.sin(x * 1.3 + z * 0.4) * Math.cos(z * 1.1 - x * 0.3) + 0.02 * Math.sin(x * 3.1 + 1) * Math.sin(z * 2.7);
+    return -0.9 + 1.06 * smooth(-1.6, 0.6, c) + n * smooth(-0.5, 1, c);
+  }
+  heightAt(x, z) {
+    let h = this.baseHeight(x, z);
+    const L = this.level;
+    if (L && L.stream) {
+      const d = this.streamDist(x, z).d, w = L.stream.w;
+      h = Math.min(h, -0.38 + (h + 0.38) * smooth(w * 0.42, w * 1.08, d));
+    }
+    if (L && L.pools) for (const p of L.pools) {
+      const d = Math.hypot((x - p.x) / p.rx, (z - p.z) / p.rz);
+      h = Math.min(h, -0.3 + (h + 0.3) * smooth(0.55, 1.15, d));
+    }
+    return h;
+  }
+  // the ground a walker stands on: the bridge deck counts when it is down
+  groundAt(x, z) {
+    const h = this.heightAt(x, z);
+    for (const t of this.toggles) if (t.kind === 'bridge' && t.v > 0.98 && this.onDeck(t, x, z, 0)) return Math.max(h, t.y + 0.16);
+    return h;
+  }
+  streamDist(x, z) {
+    const p = this.level.stream.pts;
+    let best = { d: 1e9 };
+    for (let i = 0; i < p.length - 1; i++) {
+      const r = segDist(x, z, p[i][0], p[i][1], p[i + 1][0], p[i + 1][1]);
+      if (r.d < best.d) { best = r; best.i = i; }
+    }
+    return best;
+  }
+  onDeck(t, x, z, pad) {
+    const dx = x - t.x, dz = z - t.z;
+    const along = dx * t.dir[0] + dz * t.dir[1], side = dx * -t.dir[1] + dz * t.dir[0];
+    return along > -0.2 - pad && along < t.len + 0.2 + pad && Math.abs(side) < t.width / 2 + pad;
+  }
+  inside(x, z, m = 0) { return this.coast(x, z) > m; }
+
+  // can the kid stand at (x, z)? (with the kid's own size taken into account)
+  walkable(x, z) {
+    for (const t of this.toggles) {
+      if (t.kind === 'bridge' && t.v > 0.98 && this.onDeck(t, x, z, -0.12)) return true;
+    }
+    if (this.coast(x, z) < 0.25) return false;
+    const r = KID_R * 0.7;
+    if (this.heightAt(x, z) < 0.045 || this.heightAt(x + r, z) < 0.03 || this.heightAt(x - r, z) < 0.03 ||
+      this.heightAt(x, z + r) < 0.03 || this.heightAt(x, z - r) < 0.03) return false;
+    for (const b of this.kidBlocks) if ((x - b.x) ** 2 + (z - b.z) ** 2 < (b.r + KID_R) ** 2) return false;
+    const f = this.fence;
+    if (f) {
+      const s = segDist(x, z, f.a[0], f.a[1], f.b[0], f.b[1]);
+      if (s.d < 0.1 + KID_R) {
+        const g = this.gate;
+        const inGap = Math.abs(s.t - f.gate) * f.len < f.gw / 2 - 0.12 - KID_R * 0.4;
+        if (!(inGap && g.v > 0.9)) return false;
+      }
+    }
+    return true;
+  }
+
+  // ---------------------------------------------------------------- building a level
+  load(level) {
+    this.level = level;
+    for (const c of [...this.group.children]) { this.group.remove(c); c.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); }
+    this.toggles = []; this.kidBlocks = []; this.gullBlocks = []; this.fence = null; this.gate = null;
+    this.group.add(this.makeSand());
+    this.updateHeightTexture();
+    for (const th of level.things) this.addThing(th);
+    if (level.fence) this.addFence(level.fence);
+    // grass tufts along the top of the beach, out of the way
+    this.addTufts();
+  }
+
+  addThing(th) {
+    const y = this.heightAt(th.x, th.z);
+    let o = null;
+    switch (th.t) {
+      case 'rock': o = rockModel(th.r, Math.round(th.x * 7 + th.z * 3)); this.kidBlocks.push({ x: th.x, z: th.z, r: th.r * 0.95 }); break;
+      case 'castle': o = castleModel(); o.rotation.y = Math.atan2(1, 1); this.kidBlocks.push({ x: th.x, z: th.z, r: 0.48 }); break;
+      case 'palm': {
+        o = palmModel(th.seed || 0);
+        const a = (th.seed || 0) * 1.7 + 0.8; o.rotation.y = a;
+        this.kidBlocks.push({ x: th.x, z: th.z, r: 0.2 });
+        // the top leans over: x in the palm's own frame is sin(1.2) * lean * 2.4
+        const lean = 0.18 + ((th.seed || 0) % 3) * 0.06, off = Math.sin(1.2) * lean * 2.4;
+        const cx = th.x + Math.cos(a) * off, cz = th.z - Math.sin(a) * off;
+        this.gullBlocks.push({ x: cx, z: cz, r: 1.15, h: 3.4, on: () => true });
+        break;
+      }
+      case 'lifeguard': o = lifeguardModel(); o.rotation.y = Math.PI / 4; this.kidBlocks.push({ x: th.x, z: th.z, r: 0.7 }); this.gullBlocks.push({ x: th.x, z: th.z, r: 0.9, h: 3.5, on: () => true }); break;
+      case 'deco': o = decoModel(th.k, th.x * 3 + th.z); if (th.k === 'bucket') this.kidBlocks.push({ x: th.x, z: th.z, r: 0.18 }); break;
+      case 'umbrella': {
+        const u = umbrellaModel(th.c || 0); o = u.root;
+        this.kidBlocks.push({ x: th.x, z: th.z, r: 0.08 });
+        const t = { kind: 'umbrella', x: th.x, z: th.z, y, obj: u, on: !!th.open, v: th.open ? 1 : 0, tapR: 1.1, tapY: 1.6 };
+        u.set(t.v);
+        this.toggles.push(t);
+        this.gullBlocks.push({ x: th.x, z: th.z, r: 1.35, h: 2.7, on: () => t.v > 0.5, soft: () => t.v });
+        break;
+      }
+      case 'bridge': {
+        // the deck runs across the stream, hinged on the kid's (near) bank
+        const s = this.streamDist(th.x, th.z);
+        const p = this.level.stream.pts, i = s.i;
+        let tx = p[i + 1][0] - p[i][0], tz = p[i + 1][1] - p[i][1];
+        const tl = Math.hypot(tx, tz); tx /= tl; tz /= tl;
+        let nx = -tz, nz = tx;
+        if (nx + nz > 0) { nx = -nx; nz = -nz; }   // point toward the far side
+        const len = th.len || 2.6, width = 1.0;
+        const hx = s.x - nx * len / 2, hz = s.z - nz * len / 2;
+        const b = bridgeModel(len, width);
+        o = b.root;
+        o.position.set(hx, 0, hz);
+        o.rotation.y = Math.atan2(nx, nz);
+        const by = Math.max(this.heightAt(hx, hz), this.heightAt(hx + nx * len, hz + nz * len), 0.06) - 0.02;
+        o.position.y = by;
+        const t = { kind: 'bridge', x: hx, z: hz, y: by, dir: [nx, nz], len, width, obj: b, on: !!th.down, v: th.down ? 1 : 0, tapR: 1.4, tapY: 0.3,
+          tapX: s.x, tapZ: s.z };
+        b.set(t.v);
+        this.toggles.push(t);
+        this.group.add(o);
+        return;
+      }
+    }
+    if (!o) return;
+    o.position.set(th.x, y, th.z);
+    this.group.add(o);
+  }
+
+  addFence(f) {
+    const [ax, az] = f.a, [bx, bz] = f.b;
+    const len = Math.hypot(bx - ax, bz - az), dx = (bx - ax) / len, dz = (bz - az) / len;
+    const ang = Math.atan2(-dz, dx);
+    this.fence = { a: f.a, b: f.b, gate: f.gate, gw: f.gw, len };
+    const g0 = f.gate * len - f.gw / 2, g1 = f.gate * len + f.gw / 2;
+    for (const [s0, s1] of [[0, g0], [g1, len]]) {
+      if (s1 - s0 < 0.2) continue;
+      const m = (s0 + s1) / 2, part = fenceModel(s1 - s0);
+      const x = ax + dx * m, z = az + dz * m;
+      part.position.set(x, this.heightAt(x, z), z);
+      part.rotation.y = ang;
+      this.group.add(part);
+    }
+    const gm = gateModel(f.gw);
+    const gx = ax + dx * f.gate * len, gz = az + dz * f.gate * len;
+    gm.root.position.set(gx, this.heightAt(gx, gz), gz);
+    gm.root.rotation.y = ang;
+    this.group.add(gm.root);
+    const t = { kind: 'gate', x: gx, z: gz, y: this.heightAt(gx, gz), obj: gm, on: false, v: 0, tapR: 1.1, tapY: 0.4 };
+    gm.set(0);
+    this.toggles.push(t);
+    this.gate = t;
+  }
+
+  addTufts() {
+    const mat = toon(0x8cc665, { side: THREE.DoubleSide }), dark = toon(0x5e9a4a, { side: THREE.DoubleSide });
+    const blade = new THREE.ConeGeometry(0.05, 0.4, 3).translate(0, 0.2, 0);
+    let s = 11;
+    const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+    const geoA = [], geoB = [];
+    for (let k = 0; k < 60; k++) {
+      const a = rnd() * Math.PI * 2;
+      // only on the far half of the coast, so they never hide the kid
+      const x = Math.cos(a) * 6.3, z = Math.sin(a) * 6.3;
+      if (x + z > 1) continue;
+      let r = 0;
+      while (this.coast(x * (1 + r), z * (1 + r)) > 0.9 && r < 0.4) r += 0.02;
+      const px = x * (1 + r), pz = z * (1 + r);
+      if (this.heightAt(px, pz) < 0.1) continue;
+      for (let b = 0; b < 4; b++) {
+        const g = blade.clone().rotateZ((rnd() - 0.5) * 0.7).rotateY(rnd() * 6).translate(px + (rnd() - 0.5) * 0.25, this.heightAt(px, pz) - 0.02, pz + (rnd() - 0.5) * 0.25);
+        (b % 2 ? geoA : geoB).push(g);
+      }
+    }
+    for (const [list, m] of [[geoA, mat], [geoB, dark]]) {
+      if (!list.length) continue;
+      const merged = mergeSimple(list);
+      const mesh = new THREE.Mesh(merged, m); mesh.castShadow = true;
+      this.group.add(mesh);
+    }
+  }
+
+  makeSand() {
+    const seg = 176;
+    const geo = new THREE.PlaneGeometry(EXT * 2, EXT * 2, seg, seg).rotateX(-Math.PI / 2);
+    const p = geo.attributes.position;
+    const col = new Float32Array(p.count * 3);
+    const dry = new THREE.Color(0xe9cf96), damp = new THREE.Color(0xd2b47a), wet = new THREE.Color(0xb9965e),
+      under = new THREE.Color(0xc9b07a), c = new THREE.Color();
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), z = p.getZ(i);
+      const h = this.heightAt(x, z);
+      p.setY(i, h);
+      if (h > 0.16) c.copy(dry);
+      else if (h > 0.05) c.copy(damp).lerp(dry, (h - 0.05) / 0.11);
+      else if (h > 0) c.copy(wet).lerp(damp, h / 0.05);
+      else c.copy(under).lerp(wet, Math.max(0, 1 + h / 0.25));
+      // a few darker speckles so the sand is not flat
+      const sp = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
+      const f = 1 - (sp - Math.floor(sp)) * 0.05;
+      col[i * 3] = c.r * f; col[i * 3 + 1] = c.g * f; col[i * 3 + 2] = c.b * f;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, this.sandMat);
+    m.receiveShadow = true;
+    return m;
+  }
+
+  // ---------------------------------------------------------------- water
+  makeWater() {
+    const N = 256;
+    this.hData = new Uint8Array(N * N * 4);
+    this.hTex = new THREE.DataTexture(this.hData, N, N, THREE.RGBAFormat);
+    this.hTex.magFilter = this.hTex.minFilter = THREE.LinearFilter;
+    this.hTex.needsUpdate = true;
+    this.waterUniforms = {
+      uTime: { value: 0 }, uH: { value: this.hTex }, uExt: { value: EXT }, uTint: { value: new THREE.Color(1, 1, 1) },
+      uDeep: { value: new THREE.Color(0x3f9fd0) }, uShallow: { value: new THREE.Color(0x7fd6e6) }, uFoam: { value: new THREE.Color(0xfdfcf6) },
+    };
+    const mat = new THREE.ShaderMaterial({
+      uniforms: this.waterUniforms, transparent: true, depthWrite: false,
+      vertexShader: `varying vec3 vW; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+      fragmentShader: `
+        uniform float uTime, uExt; uniform sampler2D uH; uniform vec3 uTint, uDeep, uShallow, uFoam; varying vec3 vW;
+        float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+        void main() {
+          vec2 uv = (vW.xz + uExt) / (2.0 * uExt);
+          float h = -1.0;
+          if (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) h = texture2D(uH, uv).r * 1.6 - 1.1;
+          float depth = -h;                    // how far below the surface the sand is
+          if (depth < -0.02) discard;
+          float k = smoothstep(0.02, 0.55, depth);
+          vec3 c = mix(uShallow, uDeep, k);
+          // banded like the toon shading: snap the mix into three steps
+          c = mix(uShallow, uDeep, floor(k * 3.0 + 0.5) / 3.0);
+          // foam where it is shallow, breathing in and out like little waves
+          float wob = sin(vW.x * 2.3 + uTime * 1.3) * 0.5 + sin(vW.z * 2.9 - uTime * 1.1) * 0.5;
+          float edge = 0.07 + 0.035 * sin(uTime * 1.4 + wob * 1.5);
+          float foam = 1.0 - smoothstep(edge - 0.02, edge, depth);
+          float ring = smoothstep(0.012, 0.0, abs(depth - (0.13 + 0.05 * sin(uTime * 1.4 - 1.3 + wob)))) * 0.75 * (1.0 - k);
+          c = mix(c, uFoam, max(foam, ring));
+          // a few drifting sparkles on the open water
+          vec2 g = floor(vW.xz * 3.0 + vec2(uTime * 0.15, uTime * 0.07));
+          float s = step(0.985, hash(g)) * (0.5 + 0.5 * sin(uTime * 3.0 + hash(g + 1.0) * 6.28)) * k;
+          c = mix(c, vec3(1.0), s * 0.8);
+          float a = mix(0.62, 0.95, k);
+          a = max(a, foam);
+          gl_FragColor = vec4(c * uTint, a);
+        }`,
+    });
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(400, 400).rotateX(-Math.PI / 2), mat);
+    m.position.y = WATER_Y;
+    m.renderOrder = 2;
+    return m;
+  }
+  updateHeightTexture() {
+    const N = 256, d = this.hData;
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const x = -EXT + (i + 0.5) / N * 2 * EXT, z = -EXT + (j + 0.5) / N * 2 * EXT;
+      const h = this.heightAt(x, z);
+      const v = Math.max(0, Math.min(255, Math.round((h + 1.1) / 1.6 * 255)));
+      const o = (j * N + i) * 4;
+      d[o] = d[o + 1] = d[o + 2] = v; d[o + 3] = 255;
+    }
+    this.hTex.needsUpdate = true;
+  }
+
+  // ---------------------------------------------------------------- the things you tap
+  // returns true while anything is still moving
+  update(dt, time, tint) {
+    this.waterUniforms.uTime.value = time;
+    this.waterUniforms.uTint.value.copy(tint);
+    let busy = false;
+    for (const t of this.toggles) {
+      const want = t.on ? 1 : 0;
+      if (Math.abs(t.v - want) > 1e-3) {
+        const speed = t.kind === 'umbrella' ? (t.on ? 3.2 : 2.2) : t.kind === 'bridge' ? 1.6 : 2.2;
+        t.v += Math.sign(want - t.v) * Math.min(Math.abs(want - t.v), dt * speed);
+        let v = t.v;
+        if (t.kind === 'umbrella' && t.on) v = Math.min(1.08, v * 1.08 - (v > 0.9 ? (v - 0.9) * 0.8 : 0));  // a little pop at the end
+        t.obj.set(v);
+        busy = true;
+        if (Math.abs(t.v - want) <= 1e-3) { t.v = want; t.obj.set(want); t.settled = true; }
+      }
+    }
+    return busy;
+  }
+}
+
+function mergeSimple(list) {
+  let n = 0;
+  for (const g of list) n += (g.index ? g.toNonIndexed() : g).attributes.position.count;
+  const pos = new Float32Array(n * 3), nrm = new Float32Array(n * 3);
+  let o = 0;
+  for (let g of list) {
+    if (g.index) g = g.toNonIndexed();
+    g.computeVertexNormals();
+    pos.set(g.attributes.position.array, o * 3); nrm.set(g.attributes.normal.array, o * 3);
+    o += g.attributes.position.count;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+  return out;
+}

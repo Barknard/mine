@@ -1,0 +1,245 @@
+// Sound for MINE!. The gulls' voices are Eddie's own squawk recordings, seven of them, grouped the way he named them
+// (1a/1b, 2a/2c, 4a/4b/4c) so each of the three gulls on a beach has its own voice and takes turns within it. The rest are CC0 recordings
+// (see CREDITS.md): steps on sand and wood, the sea, little jingles, pops and clicks. Wing flaps and the wind are made
+// in code. Everything is kept gentle for small ears and runs through a soft limiter. If a file fails to load, a small
+// sound made in code stands in for it.
+
+const FILES = {
+  squawk: 7, 'step-sand': 5, 'step-wood': 5,
+  waves: 0, catch: 0, 'beach-won': 0, 'beach-lost': 0, 'item-pop': 0, tap: 0,
+  'umbrella-open': 0, 'umbrella-fold': 0, gate: 0, 'bridge-thump': 0,
+};
+
+const VOICES = [[0, 1], [2, 5], [3, 4, 6]];
+
+export class GameAudio {
+  constructor() {
+    this.ctx = null;
+    this.volume = 0.55;
+    this.buf = {};
+    this.turn = 0;
+    this.turns = [0, 0, 0];
+    this.lastFlap = 0;
+    this.lastStep = -1;
+  }
+
+  // must be called from a tap or click
+  unlock() {
+    try {
+      if (!this.ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        this.ctx = new AC();
+        this.build();
+        this.load();
+      }
+      if (this.ctx.state !== 'running') this.ctx.resume();
+    } catch (e) { /* sound is optional */ }
+  }
+  get ready() { return !!this.ctx; }
+
+  suspend() { try { this.ctx && this.ctx.state === 'running' && this.ctx.suspend(); } catch (e) { /* ignore */ } }
+  resume() { try { this.ctx && this.ctx.state !== 'running' && this.ctx.resume(); } catch (e) { /* ignore */ } }
+
+  setVolume(v) {
+    this.volume = v;
+    if (this.master) this.master.gain.setTargetAtTime(v * 0.8, this.ctx.currentTime, 0.2);
+  }
+
+  build() {
+    const c = this.ctx;
+    this.limiter = c.createDynamicsCompressor();
+    this.limiter.threshold.value = -16; this.limiter.knee.value = 10; this.limiter.ratio.value = 8;
+    this.limiter.attack.value = 0.005; this.limiter.release.value = 0.25;
+    this.master = c.createGain(); this.master.gain.value = 0;
+    this.master.connect(this.limiter).connect(c.destination);
+    this.master.gain.setTargetAtTime(this.volume * 0.8, c.currentTime, 0.3);
+    const len = c.sampleRate * 2, nb = c.createBuffer(1, len, c.sampleRate), d = nb.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    this.noise = nb;
+    // the sea, always there, very soft
+    this.seaG = c.createGain(); this.seaG.gain.value = 0; this.seaG.connect(this.master);
+    // wind for the windy beach: noise through a slow, wandering band
+    const wn = c.createBufferSource(); wn.buffer = nb; wn.loop = true;
+    this.windF = c.createBiquadFilter(); this.windF.type = 'bandpass'; this.windF.frequency.value = 500; this.windF.Q.value = 0.7;
+    this.windG = c.createGain(); this.windG.gain.value = 0;
+    wn.connect(this.windF).connect(this.windG).connect(this.master); wn.start();
+  }
+
+  load() {
+    const base = new URL('../sfx/', import.meta.url);
+    for (const [name, n] of Object.entries(FILES)) {
+      const list = n ? Array.from({ length: n }, (_, i) => `${name}-${i + 1}`) : [name];
+      for (const f of list) {
+        fetch(new URL(f + '.mp3', base)).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(r.status)))
+          .then((ab) => new Promise((res, rej) => this.ctx.decodeAudioData(ab, res, rej)))   // callback form: older Safari
+          .then((b) => {
+            (this.buf[name] = this.buf[name] || []).push(b);
+            if (name === 'waves') this.startSea();
+          })
+          .catch(() => { /* the made-in-code stand-in plays instead */ });
+      }
+    }
+  }
+
+  startSea() {
+    const c = this.ctx, s = c.createBufferSource();
+    s.buffer = this.buf.waves[0]; s.loop = true;
+    s.connect(this.seaG); s.start();
+    this.seaG.gain.setTargetAtTime(0.5, c.currentTime, 2);
+  }
+  setWind(on) { if (this.ctx) this.windG.gain.setTargetAtTime(on ? 0.05 : 0, this.ctx.currentTime, 1.2); }
+  windTick(time) { if (this.ctx && this.windG.gain.value > 0.001) this.windF.frequency.setTargetAtTime(380 + 260 * Math.sin(time * 0.37) + 120 * Math.sin(time * 1.3), this.ctx.currentTime, 0.3); }
+
+  // plays a loaded sound; returns false when it is not loaded (so the caller can make one in code)
+  play(name, { vol = 1, rate = 1, pan = 0, pick = -1, lp = 0 } = {}) {
+    if (!this.ctx || this.ctx.state !== 'running') return true;
+    const list = this.buf[name];
+    if (!list || !list.length) return false;
+    const c = this.ctx, s = c.createBufferSource();
+    s.buffer = list[pick >= 0 ? pick % list.length : Math.floor(Math.random() * list.length)];
+    s.playbackRate.value = rate;
+    const g = c.createGain(); g.gain.value = vol;
+    let node = s;
+    if (lp) { const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = lp; node.connect(f); node = f; }
+    if (c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = pan; node.connect(p); node = p; }
+    node.connect(g).connect(this.master);
+    s.start();
+    return true;
+  }
+
+  // ---------------------------------------------------------------- the gulls
+  // which recordings belong to which gull: squawk-1/2 are his 1a/1b, squawk-3/6 are 2a/2c, squawk-4/5/7 are 4a/4b/4c
+  voiceOf(who) { return VOICES[((who % VOICES.length) + VOICES.length) % VOICES.length]; }
+  nextSquawk(who) { const v = this.voiceOf(who); const n = who % VOICES.length; return v[this.turns[n]++ % v.length]; }
+
+  // "MINE!": that gull's next squawk, each gull pitched a little differently too
+  mine(voice = 1, pan = 0, who = 0) {
+    if (!this.ctx) return;
+    const k = this.nextSquawk(who);
+    if (!this.play('squawk', { vol: 0.9, rate: voice * (0.97 + Math.random() * 0.06), pan, pick: k })) this.synthMine(voice, pan);
+  }
+  // a far-off call while the gulls wait over the sea: quieter and softer
+  gullCall(voice = 1, pan = 0, vol = 0.35, who = 0) {
+    if (!this.ctx) return;
+    const v = this.voiceOf(who);
+    this.play('squawk', { vol: vol * 0.6, rate: voice * (0.92 + Math.random() * 0.1), pan, lp: 2600, pick: v[Math.floor(Math.random() * v.length)] });
+  }
+  // the happy laugh of a gull that got there first
+  laugh(voice = 1, pan = 0, who = 0) {
+    if (!this.ctx) return;
+    if (!this.play('squawk', { vol: 0.75, rate: voice * 1.12, pan, pick: this.nextSquawk(who) })) this.synthMine(voice * 1.2, pan);
+  }
+  // a wing beat: a short puff of filtered noise
+  flap(vol = 0.3, pan = 0) {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const c = this.ctx, now = c.currentTime;
+    if (now - this.lastFlap < 0.07) return;
+    this.lastFlap = now;
+    const s = c.createBufferSource(); s.buffer = this.noise;
+    const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 420 + Math.random() * 180; f.Q.value = 0.9;
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.0001, now); g.gain.exponentialRampToValueAtTime(0.12 * vol + 0.0001, now + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+    let node = s.connect(f);
+    if (c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = pan; node = node.connect(p); }
+    node.connect(g).connect(this.master);
+    s.start(now, Math.random() * 1.5, 0.16);
+  }
+
+  // stand-in "MINE!" made in code: a buzzy voice through moving vowel filters, M .. AI .. N
+  synthMine(voice = 1, pan = 0) {
+    const c = this.ctx, t = c.currentTime + 0.01, D = 0.55;
+    const o = c.createOscillator(); o.type = 'sawtooth';
+    const p = [[0, 620], [0.15, 820], [0.35, 760], [D, 560]];
+    o.frequency.setValueAtTime(p[0][1] * voice, t);
+    for (const [at, f] of p.slice(1)) o.frequency.linearRampToValueAtTime(f * voice, t + at);
+    const env = c.createGain();
+    env.gain.setValueAtTime(0.0001, t);
+    env.gain.linearRampToValueAtTime(0.25, t + 0.05);
+    env.gain.linearRampToValueAtTime(1, t + 0.12);
+    env.gain.setValueAtTime(1, t + 0.34);
+    env.gain.linearRampToValueAtTime(0.4, t + 0.42);
+    env.gain.linearRampToValueAtTime(0.0001, t + D);
+    const out = c.createGain(); out.gain.value = 0.22;
+    const F = [
+      { q: 8, g: 1, pts: [[0, 280], [0.07, 280], [0.16, 850], [0.28, 850], [0.38, 380], [0.5, 300]] },
+      { q: 10, g: 0.6, pts: [[0, 1100], [0.16, 1300], [0.36, 2300], [0.5, 1800]] },
+      { q: 12, g: 0.3, pts: [[0, 2500], [0.2, 2700], [0.45, 3000]] },
+    ];
+    o.connect(env);
+    for (const fm of F) {
+      const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = fm.q;
+      bp.frequency.setValueAtTime(fm.pts[0][1], t);
+      for (const [at, f] of fm.pts.slice(1)) bp.frequency.linearRampToValueAtTime(f, t + at);
+      const g = c.createGain(); g.gain.value = fm.g;
+      env.connect(bp).connect(g).connect(out);
+    }
+    let node = out;
+    if (c.createStereoPanner) { const pn = c.createStereoPanner(); pn.pan.value = pan; node.connect(pn); node = pn; }
+    node.connect(this.master);
+    o.start(t); o.stop(t + D + 0.05);
+  }
+
+  // ---------------------------------------------------------------- the kid and the beach
+  step(wood) {
+    if (!this.ctx) return;
+    if (!this.play(wood ? 'step-wood' : 'step-sand', { vol: wood ? 0.45 : 0.4, rate: 0.95 + Math.random() * 0.12 })) this.tone(wood ? 180 : 120, 0.05, 0.04, 'triangle');
+  }
+  // a walking gull's little feet
+  patter(pan = 0) { if (this.ctx && !this.play('step-sand', { vol: 0.16, rate: 1.7 + Math.random() * 0.2, pan })) this.tone(240, 0.03, 0.02, 'triangle'); }
+  pop() { if (this.ctx && !this.play('item-pop', { vol: 0.7, rate: 1.1 })) this.tone(660, 0.12, 0.12, 'sine', 990); }
+  tap() { if (this.ctx && !this.play('tap', { vol: 0.35 })) this.tone(520, 0.06, 0.06); }
+  catchIt() { if (this.ctx && !this.play('catch', { vol: 0.8 })) this.arp([523, 659, 784], 0.1); }
+  beachWon() { if (this.ctx && !this.play('beach-won', { vol: 0.85 })) this.arp([523, 659, 784, 1046], 0.13); }
+  beachLost() { if (this.ctx && !this.play('beach-lost', { vol: 0.6 })) this.arp([523, 440, 392], 0.16); }
+  toggle(kind, on) {
+    if (!this.ctx) return;
+    if (kind === 'bridge') { if (!this.play('tap', { vol: 0.5, rate: 0.75 })) this.tone(300, 0.1, 0.08); return; }   // the thump comes when it lands
+    const name = kind === 'umbrella' ? (on ? 'umbrella-open' : 'umbrella-fold') : kind === 'gate' ? 'gate' : 'bridge-thump';
+    if (!this.play(name, { vol: 0.6 })) this.tone(on ? 440 : 330, 0.12, 0.1);
+  }
+
+  // ---- the poop sounds, all made here (no recordings needed)
+  // a falling whistle for as long as the drop takes to land
+  poopWhistle(dur, pan = 0) {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const c = this.ctx, t = c.currentTime, o = c.createOscillator(), g = c.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(1500, t); o.frequency.exponentialRampToValueAtTime(420, t + dur);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.07, t + 0.05); g.gain.setValueAtTime(0.07, t + dur * 0.8); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    let node = o.connect(g);
+    if (c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = pan; node = node.connect(p); }
+    node.connect(this.master); o.start(t); o.stop(t + dur + 0.05);
+  }
+  // splat: a wet slap of noise and a little low plop
+  splat(pan = 0, big = 1) {
+    if (!this.ctx || this.ctx.state !== 'running' || !this.noise) return;
+    const c = this.ctx, t = c.currentTime;
+    const s = c.createBufferSource(); s.buffer = this.noise;
+    const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.setValueAtTime(1800, t); f.frequency.exponentialRampToValueAtTime(300, t + 0.14);
+    const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.35 * big, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+    let node = s.connect(f).connect(g);
+    if (c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = pan; node = node.connect(p); }
+    node.connect(this.master); s.start(t, Math.random()); s.stop(t + 0.2);
+    this.tone(240, 0.12, 0.12 * big, 'sine', 90);
+  }
+  plip() { this.tone(900, 0.08, 0.06, 'sine', 1400); }
+  // the kid slipping: a rising "wheee" and a squelch
+  slip() { this.splat(0, 0.7); this.tone(330, 0.5, 0.08, 'triangle', 990); }
+  // "eww" after one in the eyes
+  yuck() { this.tone(520, 0.18, 0.07, 'triangle', 300); setTimeout(() => this.tone(440, 0.28, 0.06, 'triangle', 220), 180); }
+  // a soft bonk when someone bumps a gull
+  bonk(pan = 0) { this.tone(300, 0.12, 0.1, 'sine', 160); this.flap(0.5, pan); }
+  // the little chirp a gull gives before it drops one
+  hmm(pan = 0) { this.tone(1200, 0.07, 0.035, 'triangle', 1500); setTimeout(() => this.tone(1500, 0.07, 0.035, 'triangle', 1700), 90); }
+
+  tone(f, dur, vol = 0.1, type = 'sine', f1 = 0) {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const c = this.ctx, t = c.currentTime, o = c.createOscillator(), g = c.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t);
+    if (f1) o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(this.master); o.start(t); o.stop(t + dur + 0.02);
+  }
+  arp(fs, gap) { fs.forEach((f, i) => setTimeout(() => this.tone(f, 0.25, 0.12, 'triangle'), i * gap * 1000)); }
+}
