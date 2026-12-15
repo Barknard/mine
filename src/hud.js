@@ -105,6 +105,17 @@ export class Fx {
       this.life[i] = 1.1 + Math.random() * 0.6;
     }
   }
+  // a small puff of sand from a footstep or a gull landing: a few grains that hop up a little and fall straight back
+  dust(x, y, z, n, color) {
+    const c = (this._d || (this._d = new THREE.Color())).set(color);
+    for (let k = 0; k < n; k++) {
+      const i = this.next++ % this.N, a = Math.random() * Math.PI * 2, s = 0.3 + Math.random() * 0.5;
+      this.p[i * 3] = x; this.p[i * 3 + 1] = y; this.p[i * 3 + 2] = z;
+      this.v[i * 3] = Math.cos(a) * s; this.v[i * 3 + 1] = 0.9 + Math.random() * 0.7; this.v[i * 3 + 2] = Math.sin(a) * s;
+      this.c[i * 3] = c.r; this.c[i * 3 + 1] = c.g; this.c[i * 3 + 2] = c.b;
+      this.life[i] = 0.28 + Math.random() * 0.12;
+    }
+  }
   update(dt) {
     for (let k = this.rings.length - 1; k >= 0; k--) {
       const r = this.rings[k]; r.t += dt;

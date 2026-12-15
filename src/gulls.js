@@ -27,6 +27,7 @@ const DIVE_Y = 3.6;       // a diver comes in this high
 const LANES = [0, -0.36, -0.72];
 const CIRCLE_Y = [3.1, 2.7, 3.5, 2.35, 3.9, 4.3];
 const DIVE_R = 2.6;       // and starts its dive about this far out (across the sand)
+const CANOPY_R = 1.25;    // an open umbrella's canopy, out to its rim (see offCanopies)
 const DIVE_SPEED = 6.2;   // how fast it drops, flat out
 const DIVE_EYE = 0.5;     // the warning: how long it hangs in the air, wings up, before it drops
 
@@ -240,6 +241,7 @@ export class Gull {
 
   update(dt, time, ctx) {
     const { world, item, kid, gulls, wind, speedScale } = ctx;
+    this.prevX = this.pos.x; this.prevY = this.pos.y; this.prevZ = this.pos.z;   // for the umbrella check
     if (this.spinT > 0) return this.spinning(dt, ctx);
     this.t += dt;
     if (this.state === 'snack') {
@@ -428,6 +430,7 @@ export class Gull {
       m.head.rotation.x = -0.3 * k;
     } else { m.beakBot.rotation.x = 0; m.beakTop.rotation.x = 0; m.head.rotation.x = 0; }
 
+    this.offCanopies(world);
     this.root.position.copy(this.pos);
     this.root.rotation.y = this.heading;
     // shadow on the sand (or the sea) straight below, smaller and fainter the higher it flies
@@ -489,6 +492,11 @@ export class Gull {
         ctx.grab(this);
       }
     }
+    // nothing gets through an open umbrella: coming down on top of one is a bounce
+    if (this.stoop && this.offCanopies(world) === 'top') {
+      const ax = this.pos.x - ix, az = this.pos.z - iz;
+      this.plan.dive = false; this.spinOut(ax, az, 'umbrella'); this.audio.bonk(this.pan || 0);
+    }
     const floor = Math.max(world.heightAt(this.pos.x, this.pos.z), 0);
     if (this.pos.y < floor + 0.32) this.pos.y = floor + 0.32;
     m.legs.visible = this.pos.y - floor < 1.0;
@@ -502,6 +510,36 @@ export class Gull {
     if (this.carrying) this.carrying.position.set(this.pos.x, this.pos.y - 0.28, this.pos.z);
     if (this.bubbleT > 0) this.bubbleT -= dt;
     if (this.squawkT > 0) this.squawkT -= dt;
+  }
+
+  // An open umbrella (a beach one or the kid's own) is solid to a flying gull, whatever it is doing: steering, a dive,
+  // a tumble or the wind. The canopy is a shallow cone, its top 2.35 above the sand and its rim 1.25 out and 0.5
+  // lower. A gull that comes into it from above is set back on top (returns 'top'), from the side is pushed back
+  // out past the rim, and from underneath (ducking in for a prize below) stays under it.
+  offCanopies(world) {
+    let hit = null;
+    for (const b of world.gullBlocks) {
+      if (!b.soft || !b.on()) continue;
+      if (b.y0 === undefined) b.y0 = world.groundAt(b.x, b.z);
+      const dx = this.pos.x - b.x, dz = this.pos.z - b.z, d = Math.hypot(dx, dz);
+      if (d > CANOPY_R + 0.15) continue;
+      const surf = (r) => b.y0 + 2.35 - Math.min(r, CANOPY_R) * 0.4;
+      const y = this.pos.y, s = surf(d);
+      if (y > s + 0.3 || y < s - 0.35) continue;
+      const pd = Math.hypot((this.prevX ?? this.pos.x) - b.x, (this.prevZ ?? this.pos.z) - b.z);
+      const py = this.prevY ?? y;
+      if (py >= surf(pd) - 0.1) {                       // from above: back on top
+        this.pos.y = s + 0.3; if (this.vy < 0) this.vy = 0; hit = 'top';
+      } else if (pd >= CANOPY_R + 0.05 || d > CANOPY_R) {  // from the side: back out past the rim
+        const k = (CANOPY_R + 0.17) / Math.max(d, 1e-3);
+        this.pos.x = b.x + (d > 1e-3 ? dx * k : CANOPY_R + 0.17); this.pos.z = b.z + (d > 1e-3 ? dz * k : 0);
+        hit = hit || 'side';
+      } else {                                          // underneath: stays under
+        this.pos.y = s - 0.35; if (this.vy > 0) this.vy = 0; hit = hit || 'under';
+      }
+    }
+    if (hit) this.canopyHits = (this.canopyHits || 0) + 1;
+    return hit;
   }
 
   // the prize is under something open (an umbrella): a gull can duck in under it, but not dive through it
@@ -718,6 +756,7 @@ export class Gull {
     const floor = Math.max(world.heightAt(this.pos.x, this.pos.z), 0);
     if (this.walking) this.pos.y = world.groundAt(this.pos.x, this.pos.z) + 0.34;
     else { this.vy = 0; this.pos.y = Math.max(floor + 0.32, this.pos.y - dt * 0.4); }
+    if (!this.walking) this.offCanopies(world);
     this.vx = this.pvx * k; this.vz = this.pvz * k;
     m.body.rotation.z = Math.sin(this.t * 30) * 0.5 * k; m.body.rotation.x = 0.3 * k;
     this.flapAmp = 1; this.flapPhase += dt * 22;

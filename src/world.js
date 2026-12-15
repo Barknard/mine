@@ -195,6 +195,7 @@ export class World {
     if (level.walks) for (const w of level.walks) this.addWalk(w);
     // grass tufts along the top of the beach, out of the way
     this.addTufts();
+    this.addGrit();
     this.batchStatics();
   }
 
@@ -387,6 +388,33 @@ export class World {
     }
   }
 
+  // little pebbles and bits of broken shell sprinkled on the plain sand (never in mud, soft sand or water, and kept off
+  // the boardwalks and away from where the kid starts), too small to look like anything to walk round
+  addGrit() {
+    const L = this.level;
+    if (!GRIT) GRIT = [toon(0xb9b1a6), toon(0xcfb48c), toon(0xffe2d4), toon(0x9c958c)];
+    const pebble = new THREE.IcosahedronGeometry(0.03, 0), bit = new THREE.ConeGeometry(0.035, 0.018, 6);
+    let placed = 0;
+    for (let k = 0; k < 90 && placed < 34; k++) {
+      const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * 6.6;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      if (this.groundKind(x, z) !== 'sand' || this.coast(x, z) < 0.3) continue;
+      const h = this.heightAt(x, z);
+      if (h < 0.03 || h > 0.4) continue;
+      if (Math.hypot(x - L.kid.x, z - L.kid.z) < 1.2) continue;
+      if (this.kidBlocks.some((b) => Math.hypot(x - b.x, z - b.z) < b.r + 0.3)) continue;
+      if (L.walks && this.onWalk(x, z, 0.3)) continue;
+      const kind = placed % 4, small = 0.6 + Math.random() * 0.7;
+      const g = (kind === 2 ? bit : pebble).clone().scale(small * (1 + Math.random() * 0.4), small * (kind === 2 ? 1 : 0.55), small);
+      const m = new THREE.Mesh(g, GRIT[kind]);
+      m.position.set(x, h + (kind === 2 ? 0.004 : 0.008), z);
+      m.rotation.set((Math.random() - 0.5) * 0.3, Math.random() * 6.28, (Math.random() - 0.5) * 0.3);
+      m.receiveShadow = true;
+      this.group.add(m);
+      placed++;
+    }
+  }
+
   makeSand() {
     const seg = 176;
     const geo = new THREE.PlaneGeometry(EXT * 2, EXT * 2, seg, seg).rotateX(-Math.PI / 2);
@@ -521,6 +549,8 @@ export class World {
     return busy;
   }
 }
+
+let GRIT = null;   // the grit's few colors, made once
 
 function mergeSimple(list) {
   let n = 0;

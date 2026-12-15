@@ -186,6 +186,7 @@ export class Game {
     this.poop.clear();
     this.world.load(L);
     this.help.reset(n);
+    if (this.details) this.details.reset();   // footprints, feathers and the crab (details.js)
     if (made) this.grid.adopt(made.grid);   // the level maker already worked out the sand when it checked the beach
     this.grid.rebuild();
     this.kid.place(L.kid.x, L.kid.z);
@@ -736,7 +737,10 @@ export class Game {
       }
       g.update(dt, time, ctx);
       if (this.running) this.poopTick(g, dt);
-      if (g.spun) { this.fx.burst(g.pos.x, g.pos.y + 0.1, g.pos.z, g.spun === 'shoo' ? 8 : 12, 0xfbfaf4); g.spun = null; }
+      if (g.spun) {
+        this.fx.burst(g.pos.x, g.pos.y + 0.1, g.pos.z, g.spun === 'shoo' ? 8 : 12, 0xfbfaf4); g.spun = null;
+        if (this.details) this.details.feather(g.pos.x, g.pos.y + 0.15, g.pos.z);   // a feather floats down
+      }
       // a gull on its feet that steps in a splat slips too
       if (g.walking && g.spinT <= 0 && (g.vx || g.vz)) {
         const s = this.poop.splatAt(g.pos.x, g.pos.z, 0.22);

@@ -17,6 +17,7 @@ import { TurnMe } from './rotate.js';
 import { FullScreen } from './fullscreen.js';
 import { LEVELS } from './levels.js';
 import { flockOf } from './flock.js';
+import { Details } from './details.js';
 
 const step = (p) => { if (window.__loadStep) window.__loadStep(p); };
 step(0.78);
@@ -56,6 +57,8 @@ const hud = new Hud();
 const fx = new Fx(scene);
 const game = new Game({ scene, world, grid, kid, audio, hud, fx });
 const trail = new Trail(scene, world);
+const details = new Details(scene, world, fx);   // footprints, ripples, feathers, a crab
+game.details = details;
 game.setMode(store.data.mode);
 step(0.85);
 // saved games: the beach behind the main screen is the one Load carries on from (or level 1 when there is no save)
@@ -330,6 +333,7 @@ function tick(dt) {
   if (moved) { grid.rebuild(); kid.replan(); }
   if (!game.paused) kid.update(dt, time);
   game.update(dt, time, { playing: game.running, ending });
+  if (!game.paused) details.update(dt, kid, game.gulls);
   fx.update(dt);
   trail.update(dt, kid.remaining(), kid.moving);
   audio.windTick(time);
