@@ -160,6 +160,28 @@ export class Gull {
     return true;
   }
 
+  // chips on the sand: go and get them (n spreads the gulls round the bag). sn.wait is how long it took to get there,
+  // so the pecking time starts on arrival; a gull already on the sand nearby walks over.
+  goSnack(sn, n) {
+    this.stoop = null; this.circleT = 0; this.bomb = false; this.wp = null; this.diving = false;
+    this.state = 'snack'; this.t = 0;
+    // a spot round the bag on open sand (the bag itself if there is none)
+    let ox = 0, oz = 0;
+    for (let k = 0; k < 8; k++) {
+      const a = n * 2.1 + k * 0.8 + Math.random() * 0.3, x = Math.cos(a) * 0.62, z = Math.sin(a) * 0.62;
+      if (this.grid.free(sn.x + x, sn.z + z)) { ox = x; oz = z; break; }
+    }
+    this.snack = { ...sn, on: sn.on, ox, oz, wait: 99, near: 0 };
+    this.snackOf = sn;
+    if (this.walking) {
+      const d = Math.hypot(this.pos.x - sn.x, this.pos.z - sn.z);
+      const path = d < 3 ? this.grid.path(this.pos.x, this.pos.z, sn.x + this.snack.ox, sn.z + this.snack.oz) : null;
+      if (path && path.length) { this.path = path; this.snack.wait = d / 1.5 + 0.3; }
+      else this.takeOff();
+    }
+  }
+  endSnack() { if (this.state !== 'snack') return; this.snack = null; this.snackOf = null; this.goHome(); }
+
   // go and stand in the kid's way at (x, z)
   blockAt(x, z, world) {
     this.state = 'block'; this.t = 0; this.blockT = 0; this.blockSaid = false; this.bomb = false;
@@ -220,6 +242,12 @@ export class Gull {
     const { world, item, kid, gulls, wind, speedScale } = ctx;
     if (this.spinT > 0) return this.spinning(dt, ctx);
     this.t += dt;
+    if (this.state === 'snack') {
+      const sn = this.snack;
+      sn.t += dt;
+      if (!sn.on() || sn.t > sn.max + Math.min(sn.wait, 8)) { this.endSnack(); return; }   // (never more than 8 s getting there)
+      if (this.walking) { this.walk(dt, ctx); return; }
+    }
     let tx, tz, ty, cruise, steer = 2.6;
     if ((this.state === 'roam' || this.state === 'block') && this.walking) {
       this.walk(dt, ctx);
@@ -305,6 +333,19 @@ export class Gull {
         if (this.landTry > 2.2) { this.plan.walk = false; this.landTry = 0; return; }
         if (dh < 0.3 && this.pos.y - iy < 0.5) { this.land(world); return; }
       } else if (dh < 0.4 && this.pos.y - iy < 0.55) { ctx.grab(this); }
+      }
+    } else if (this.state === 'snack') {
+      // off to the chips the kid threw: down on the sand next to them
+      const sn = this.snack, ax = sn.x + sn.ox, az = sn.z + sn.oz, gy = world.groundAt(ax, az), dh = Math.hypot(ax - this.pos.x, az - this.pos.z);
+      tx = ax; tz = az; cruise = ctx.cruise; steer = 2.6;
+      ty = dh > 2.4 ? CRUISE_Y : gy + 0.25 + Math.max(0, dh - 0.4) * 0.8;
+      if (dh < 2.2) { steer = 9; this.landing = true; cruise = Math.min(cruise, 0.5 + dh * 1.2); } else this.landing = false;
+      // (crowded out of its spot by another gull: after a moment it lands where it is and walks over)
+      if (dh < 1.3) sn.near += dt;
+      if ((dh < 0.35 && this.pos.y - gy < 0.5) || (sn.near > 1.2 && this.grid.free(this.pos.x, this.pos.z))) {
+        this.land(world); sn.wait = sn.t; this.say('MINE!');
+        this.path = dh > 0.3 ? this.grid.path(this.pos.x, this.pos.z, ax, az) || [] : [];
+        return;
       }
     } else if (this.state === 'cheer') {
       // a happy loop overhead after winning a beach
@@ -526,7 +567,8 @@ export class Gull {
     const p = this.plan, m = this.m;
     const chase = this.state === 'chase';
     const block = this.state === 'block';
-    const speed = chase ? p.walkSpeed * speedScale * this.walkScale : block ? 1.5 : ROAM_WALK;
+    const snack = this.state === 'snack';
+    const speed = chase ? p.walkSpeed * speedScale * this.walkScale : block || snack ? 1.5 : ROAM_WALK;
     let moving = false;
     this.vx = 0; this.vz = 0;
     if (block) {
@@ -548,7 +590,13 @@ export class Gull {
         if (!this.path.length) this.heading = wrap(this.heading + wrap(Math.atan2(kid.pos.x - this.pos.x, kid.pos.z - this.pos.z) - this.heading) * Math.min(1, dt * 6));
       }
     }
-    if (!chase && !block) {
+    if (snack) {
+      if (!this.path.length) {
+        const sn = this.snack;
+        if (sn.wait > 90) sn.wait = sn.t;
+        this.heading = wrap(this.heading + wrap(Math.atan2(sn.x - this.pos.x, sn.z - this.pos.z) - this.heading) * Math.min(1, dt * 6));
+      }
+    } else if (!chase && !block) {
       // strolling: stand and peck a moment, then wander a few steps; off it goes when bored or the kid comes close
       this.roamWalkT -= dt;
       const kx = this.pos.x - kid.pos.x, kz = this.pos.z - kid.pos.z, kd = Math.hypot(kx, kz);
@@ -646,7 +694,7 @@ export class Gull {
     } else {
       m.beakBot.rotation.x = 0; m.beakTop.rotation.x = 0;
       // a little peck at the sand now and then while it stands about
-      const peck = !moving && !chase ? Math.max(0, Math.sin(this.t * 5 + this.i)) ** 6 * 0.9 : 0;
+      const peck = !moving && !chase ? Math.max(0, Math.sin(this.t * (snack ? 11 : 5) + this.i)) ** 6 * (snack ? 1.1 : 0.9) : 0;
       m.head.rotation.x = moving ? Math.sin(this.waddle * 2) * 0.12 : peck;
     }
     this.root.position.copy(this.pos);

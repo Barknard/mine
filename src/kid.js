@@ -130,7 +130,13 @@ export class Kid {
     // in mud or water the steps are big and slow, knees up (the speed is low, so the swing is scaled back up)
     const sw = Math.sin(this.phase * 1.5) * 0.65 * (slow && s > 0.05 ? Math.min(1, s * 2.2) : s);
     const m = this.m;
+    let air = false;
     m.legs[0].rotation.x = sw; m.legs[1].rotation.x = -sw;
+    // the knee bends as a leg swings back and lifts through; the elbows stay a little bent while walking
+    const kb = slow && s > 0.05 ? 0.75 : 0.45;
+    m.knees[0].rotation.x = (Math.max(0, sw) * 1.1 + 0.08) * kb * 2 * Math.min(1, s * 2);
+    m.knees[1].rotation.x = (Math.max(0, -sw) * 1.1 + 0.08) * kb * 2 * Math.min(1, s * 2);
+    m.elbows[0].rotation.x = m.elbows[1].rotation.x = -0.15 - 0.45 * s;
     m.arms[0].rotation.x = -sw * 0.8; m.arms[1].rotation.x = sw * 0.8;
     m.arms[0].rotation.z = -0.35; m.arms[1].rotation.z = 0.35;
     m.body.position.y = Math.abs(Math.cos(this.phase * 1.5)) * 0.05 * s;
@@ -155,14 +161,19 @@ export class Kid {
       const t = time * 9;
       if (this.mood === 'cheer') {
         // hops on the spot holding the item high
-        m.body.position.y = Math.abs(Math.sin(t * 0.7)) * 0.16;
+        // hops on the spot holding the item high: the whole kid leaves the sand, knees tucking at the top
+        const hop = Math.abs(Math.sin(t * 0.7));
+        m.body.position.y = hop * 0.16; air = true;
         m.arms[0].rotation.z = -2.7; m.arms[1].rotation.z = 2.7;
         m.arms[0].rotation.x = m.arms[1].rotation.x = 0;
-        m.legs[0].rotation.x = m.legs[1].rotation.x = 0;
+        m.elbows[0].rotation.x = m.elbows[1].rotation.x = -0.1;
+        m.legs[0].rotation.x = m.legs[1].rotation.x = -0.35 * hop;
+        m.knees[0].rotation.x = m.knees[1].rotation.x = 0.75 * hop;
         if (this.holding) this.holding.position.set(this.pos.x, this.pos.y + 1.25 + m.body.position.y, this.pos.z);
       } else if (this.mood === 'wave') {
         // waves bye-bye at the gull flying off with it: no tears, just a wave
         m.arms[1].rotation.z = 2.4 + Math.sin(t) * 0.45;
+        m.elbows[1].rotation.x = -0.3 + Math.sin(t) * 0.25;
         m.head.rotation.x = -0.25;
       } else if (this.mood === 'shrug') {
         const k = Math.sin(Math.min(1, (1.6 - this.moodT) * 2) * Math.PI);
@@ -171,18 +182,29 @@ export class Kid {
         m.head.rotation.z = k * 0.15;
       } else if (this.mood === 'wipe') {
         // both hands rubbing the eyes, head shaking
-        m.arms[0].rotation.x = m.arms[1].rotation.x = -2.2 + Math.sin(t * 1.3) * 0.25;
+        m.arms[0].rotation.x = m.arms[1].rotation.x = -1.5 + Math.sin(t * 1.3) * 0.2;
+        m.elbows[0].rotation.x = m.elbows[1].rotation.x = -1.2 + Math.sin(t * 1.3) * 0.2;
         m.arms[0].rotation.z = -0.5; m.arms[1].rotation.z = 0.5;
         m.head.rotation.y = Math.sin(t * 0.9) * 0.35;
         m.legs[0].rotation.x = m.legs[1].rotation.x = 0;
+        m.knees[0].rotation.x = m.knees[1].rotation.x = 0;
+      } else if (this.mood === 'throw') {
+        // an overarm throw with the right arm
+        const k = 1 - Math.max(0, this.moodT) / 0.45;
+        m.arms[1].rotation.x = -2.8 + k * 3.2; m.arms[1].rotation.z = 0.3;
+        m.elbows[1].rotation.x = -0.9 * (1 - k);
       } else if (this.mood === 'dance') {
+        const hop = Math.abs(Math.sin(t * 0.6));
         m.body.rotation.z = Math.sin(t * 0.6) * 0.22;
-        m.body.position.y = Math.abs(Math.sin(t * 0.6)) * 0.12;
+        m.body.position.y = hop * 0.12; air = true;
+        m.knees[0].rotation.x = m.knees[1].rotation.x = 0.5 * hop;
+        m.legs[0].rotation.x = m.legs[1].rotation.x = -0.25 * hop;
         m.arms[0].rotation.z = -1.6 - Math.sin(t * 0.6) * 0.8; m.arms[1].rotation.z = 1.6 - Math.sin(t * 0.6) * 0.8;
         this.heading += dt * 3;
       }
       if (this.moodT <= 0) { this.mood = null; m.head.rotation.z = 0; m.body.rotation.z = 0; }
     }
+    this.plant(air);
     this.sync();
     return true;
   }
@@ -204,9 +226,20 @@ export class Kid {
     m.legs[0].rotation.x = 0.4; m.legs[1].rotation.x = -0.4;
     m.body.rotation.z = Math.sin(time * 20) * 0.18 * k;
     m.body.position.y = 0;
+    m.knees[0].rotation.x = 0.3; m.knees[1].rotation.x = 0.1;
+    m.elbows[0].rotation.x = m.elbows[1].rotation.x = -0.2;
     if (this.slipT <= 0) { this.slipT = 0; m.body.rotation.z = 0; this.replan(); }
+    this.plant(false);
     this.sync();
     return true;
+  }
+
+  // The legs hang off the body. Walking, breathing and shrugging bob the body, so the hips move the other way to
+  // keep the feet on the sand (the hip ball sits inside the tummy, so this never opens a gap); on a hop the legs ride
+  // along and the whole kid leaves the ground.
+  plant(air) {
+    const m = this.m, y = air ? 0.28 : 0.28 - m.body.position.y;
+    m.legs[0].position.y = m.legs[1].position.y = y;
   }
 
   sync() {

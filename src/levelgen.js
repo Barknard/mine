@@ -22,6 +22,7 @@ import { Grid } from './grid.js';
 import { LEVELS } from './levels.js';
 import { KID_SPEED } from './kid.js';
 import { mirrorLevel } from './vary.js';
+import { helpersAt } from './helpers.js';
 
 export const HANDMADE = LEVELS.length;
 
@@ -146,12 +147,14 @@ export function measure(L, seed = 1) {
 // at a cap (past the cap the gulls still get tougher every level). The floor of the band always rises, so no level
 // can be easier than the floor of the one before it; the band is wide enough that the maker can hit it in a few tries.
 const CURVE = {
-  big: { from: 1.0, step: 0.04, cap: 1.8, width: 0.35, gap: [0.35, 0.02, 0.75], share: 0.3 },
-  little: { from: 0.55, step: 0.03, cap: 0.9, width: 0.25, gap: [0.15, 0.01, 0.3], share: 0.12 },
+  big: { from: 1.0, step: 0.04, cap: 1.8, width: 0.35, gap: [0.35, 0.02, 0.75], share: 0.3, kit: 0.06 },
+  little: { from: 0.55, step: 0.03, cap: 0.9, width: 0.25, gap: [0.15, 0.01, 0.3], share: 0.12, kit: 0 },
 };
+// Each helper in the kid's bag (helpers.js) is worth a little time in one race per beach, so in Big mode the band
+// asks that much more of the beach for each one (kit), up to the same cap. Little mode leaves the bag as a pure bonus.
 export function hardBand(n, little) {
   const c = CURVE[little ? 'little' : 'big'], k = n - HANDMADE;
-  const lo = Math.min(c.cap, c.from + c.step * k);
+  const lo = Math.min(c.cap, c.from + c.step * k + c.kit * helpersAt(n));   // (the bump brings the cap sooner, never past it)
   return [lo, lo + c.width];
 }
 const RULES = {

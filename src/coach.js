@@ -50,6 +50,10 @@ export const STEPS = {
   dune: 'Soft sand is a bit slow. Hard sand is quicker.',
   dive: 'Look out, a gull is diving! When one stops in the air, hurry!',
   diveShield: 'An open umbrella over the prize bounces a diving gull off!',
+  // helpers in the kid's bag (helpers.js): tap the button, then tap the sand to throw it
+  pinwheel: 'New! A pinwheel. Tap it, then tap the sand to throw it. It scares gulls away once!',
+  brolly: 'New! Your own umbrella. Tap it, then tap the sand. Flying gulls must go round it.',
+  chips: 'New! A bag of chips. Throw it and the gulls go for the chips instead!',
 };
 
 export class Coach {
@@ -79,8 +83,9 @@ export class Coach {
     if (!this.target) return;
     const p = this.target();
     if (!p) return;
-    this.v.copy(p).project(camera);
-    const x = (this.v.x * 0.5 + 0.5) * w, y = (-this.v.y * 0.5 + 0.5) * h;
+    let x, y;
+    if (p.sx !== undefined) { x = p.sx; y = p.sy; }   // a button on the screen
+    else { this.v.copy(p).project(camera); x = (this.v.x * 0.5 + 0.5) * w; y = (-this.v.y * 0.5 + 0.5) * h; }
     const r = Math.max(60, Math.min(w, h) * 0.13);
     this.dim.style.background = `radial-gradient(circle at ${x.toFixed(0)}px ${y.toFixed(0)}px, rgba(30,20,10,0) ${r.toFixed(0)}px, rgba(30,20,10,.42) ${(r + 40).toFixed(0)}px)`;
     this.ping.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;

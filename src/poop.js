@@ -10,7 +10,7 @@ import { built, sph, blobShadow } from './models.js';
 const G = 9;            // how fast drops fall
 const LIFE = 16;        // seconds a splat stays on the sand
 const MAX_SPLATS = 9;
-const EYE_COOL = 14;     // at most one splat in the eyes this often: more than that is just annoying; the rest bounce off the hat
+const EYE_COOL = 25;     // at most one splat in the eyes this often (was 14: a slow Big player still got one every ~20s): the rest bounce off the hat
 
 const CSS = `
 #eyes{position:fixed;inset:0;z-index:5;pointer-events:none;opacity:0}

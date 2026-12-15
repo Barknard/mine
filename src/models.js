@@ -66,7 +66,8 @@ export function kidModel() {
   const root = new THREE.Group();
   const body = new THREE.Group(); root.add(body);
   body.add(built((pb, m) => {
-    pb.add(sphHi(1, 0.2, 0.22, 0.17), m.suit, 0, 0.42, 0);                 // round tummy
+    pb.add(sphHi(1, 0.2, 0.22, 0.17, 30, 22), m.suit, 0, 0.42, 0);         // round tummy
+    pb.add(new THREE.TorusGeometry(0.092, 0.014, 6, 24).rotateX(Math.PI / 2).scale(1, 1, 0.86), m.suitDot, 0, 0.615, 0, 0, 0, 0, false); // neckline trim
     pb.add(sph(0.035), m.suitDot, -0.07, 0.48, 0.15, 0, 0, 0, false);
     pb.add(sph(0.03), m.suitDot, 0.08, 0.38, 0.155, 0, 0, 0, false);
     pb.add(sph(0.028), m.suitDot, 0.02, 0.56, 0.12, 0, 0, 0, false);
@@ -83,6 +84,10 @@ export function kidModel() {
     }
     pb.add(new THREE.TorusGeometry(0.045, 0.012, 6, 12, Math.PI).rotateZ(Math.PI), m.black, 0, -0.07, 0.17, 0, 0, 0, false); // smile
     pb.add(sphHi(0.18, 1.08, 0.6, 1.05), m.hair, 0, 0.05, -0.05, 0, 0, 0, false);
+    for (let i = 0; i < 7; i++) {   // curls peeking out under the hat brim, round the back
+      const a = Math.PI * (0.35 + i * 0.217);
+      pb.add(sph(0.038, 1, 1, 1, 10, 8), m.hair, Math.cos(a) * 0.175, 0.02 - (i % 2) * 0.025, -Math.sin(a) * 0.17, 0, 0, 0, false);
+    }
   }));
   const hat = built((pb, m) => {
     pb.add(cyl(0.34, 0.34, 0.03, 20), m.hat, 0, 0, 0);
@@ -90,26 +95,45 @@ export function kidModel() {
     pb.add(cyl(0.205, 0.205, 0.05, 20), m.hatBand, 0, 0.04, 0, 0, 0, 0, false);
   });
   hat.position.set(0, 0.12, -0.01); hat.rotation.x = -0.12; head.add(hat);
-  const arms = [], legs = [];
+  // Arms and legs are two pieces each, joined by a ball at every joint (shoulder, elbow, hip, knee), so a bent or
+  // swung limb never shows a gap. The legs hang off the body, not the ground, so on a hop the whole kid leaves the
+  // sand together (the walk keeps the feet planted by lowering the hips: see Kid.plant).
+  const arms = [], legs = [], elbows = [], knees = [];
   for (const s of [-1, 1]) {
-    const arm = new THREE.Group(); arm.position.set(s * 0.19, 0.55, 0); body.add(arm);
+    const arm = new THREE.Group(); arm.position.set(s * 0.165, 0.565, 0); body.add(arm);
     arm.add(built((pb, m) => {
-      pb.add(cyl(0.045, 0.04, 0.22, 8), m.skin, 0, -0.1, 0);
-      pb.add(sph(0.055), m.skin, 0, -0.22, 0.01);
+      pb.add(sph(0.058, 1, 1, 1, 16, 12), m.skin, 0, 0, 0);                       // shoulder ball, tucked into the suit
+      pb.add(cyl(0.048, 0.044, 0.12, 14), m.skin, 0, -0.06, 0);                    // upper arm
+    }, 0.014));
+    const elbow = new THREE.Group(); elbow.position.set(0, -0.12, 0); arm.add(elbow);
+    elbow.add(built((pb, m) => {
+      pb.add(sph(0.046, 1, 1, 1, 14, 10), m.skin, 0, 0, 0);                       // elbow ball
+      pb.add(cyl(0.044, 0.04, 0.1, 14), m.skin, 0, -0.05, 0);                      // forearm
+      pb.add(sph(1, 0.056, 0.062, 0.046, 18, 12), m.skin, 0, -0.125, 0.004);             // mitten hand
+      pb.add(sph(0.022, 1, 1.2, 1, 10, 8), m.skin, -s * 0.03, -0.11, 0.032, 0, 0, 0, false); // thumb
     }, 0.014));
     arm.rotation.z = s * 0.35;
-    arms.push(arm);
-    const leg = new THREE.Group(); leg.position.set(s * 0.085, 0.28, 0); root.add(leg);
+    arms.push(arm); elbows.push(elbow);
+    const leg = new THREE.Group(); leg.position.set(s * 0.085, 0.28, 0); body.add(leg);
     leg.add(built((pb, m) => {
-      pb.add(cyl(0.055, 0.05, 0.22, 8), m.skin, 0, -0.11, 0);
-      pb.add(sphHi(1, 0.065, 0.04, 0.09), m.skin, 0, -0.24, 0.03);
+      pb.add(sph(0.068, 1, 0.9, 1, 16, 12), m.suit, 0, 0.005, 0);                 // hip ball in the suit
+      pb.add(new THREE.TorusGeometry(0.058, 0.012, 6, 18).rotateX(Math.PI / 2), m.suitDot, 0, -0.035, 0, 0, 0, 0, false); // leg-hole trim
+      pb.add(cyl(0.058, 0.053, 0.11, 14), m.skin, 0, -0.06, 0);                    // thigh
     }, 0.014));
-    legs.push(leg);
+    const knee = new THREE.Group(); knee.position.set(0, -0.115, 0); leg.add(knee);
+    knee.add(built((pb, m) => {
+      pb.add(sph(0.054, 1, 1, 1, 14, 10), m.skin, 0, 0, 0);                       // knee ball
+      pb.add(cyl(0.052, 0.046, 0.1, 14), m.skin, 0, -0.05, 0);                     // shin
+      pb.add(sph(1, 0.062, 0.042, 0.088, 18, 12), m.skin, 0, -0.112, 0.03);             // foot
+      pb.add(sph(1, 0.07, 0.022, 0.1, 18, 10), m.hatBand, 0, -0.142, 0.032);            // sandal sole
+      pb.add(new THREE.TorusGeometry(0.05, 0.01, 5, 14, Math.PI).rotateX(-0.35), m.hatBand, 0, -0.125, 0.045, 0, 0, 0, false); // sandal strap
+    }, 0.014));
+    legs.push(leg); knees.push(knee);
   }
   const shadow = blobShadow(0.32, 0.3);
   shadow.position.y = 0.012;
   root.add(shadow);
-  return { root, body, head, hat, arms, legs, shadow };
+  return { root, body, head, hat, arms, legs, elbows, knees, shadow };
 }
 
 // ------------------------------------------------------------------ the gull

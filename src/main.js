@@ -232,6 +232,11 @@ canvas.addEventListener('pointerdown', (e) => {
   if (game.tipFresh) { dragId = null; return; }   // a tip has just come up: let it be seen first
   if (game.tipStale) game.skipTip();               // a tip that has been up a while: any tap carries on
   const r = rayAt(e);
+  // a helper from the bag is ready (its button glows): this tap throws it there
+  if (game.help.armed && !game.paused) {
+    const [x, z] = groundAt(r);
+    if (game.help.throwAt(x, z)) return;
+  }
   // a tap on (or right next to) a gull shoos it, once the beaches have got to shooing
   if (game.canShoo) {
     const g = game.gullAt(e.clientX, e.clientY, camera, W, H, Math.max(36, ppu * 0.6));
