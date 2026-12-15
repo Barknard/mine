@@ -10,7 +10,8 @@ export const KID_R = 0.26;
 // How fast the kid walks on each kind of ground (1 is plain sand). Gulls are light and patter over all of it.
 export const GROUND_SPEED = { wood: 1.6, sand: 1, soft: 0.62, water: 0.45, mud: 0.36 };
 const WADE_DEEP = -0.09;    // how far below the surface the sand is in the shallows you can wade
-const EXT = 11;          // the sand mesh and the height texture cover -EXT..EXT
+const EXT = 11;
+const DEEP_CUT = -0.62;   // sand lower than this is under solid water          // the sand mesh and the height texture cover -EXT..EXT
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 function segDist(px, pz, ax, az, bx, bz) {
@@ -52,11 +53,13 @@ export class World {
   heightAt(x, z) {
     let h = this.baseHeight(x, z);
     const L = this.level;
-    if (L && L.stream) {
+    // out at sea the sand is already at the bottom (-0.9), and a stream or pool can't take it lower: skip them
+    const deep = h <= -0.9 + 1e-9;
+    if (L && L.stream && !deep) {
       const d = this.streamDist(x, z).d, w = L.stream.w;
       h = Math.min(h, -0.38 + (h + 0.38) * smooth(w * 0.42, w * 1.08, d));
     }
-    if (L && L.pools) for (const p of L.pools) {
+    if (L && L.pools && !deep) for (const p of L.pools) {
       const d = Math.hypot((x - p.x) / p.rx, (z - p.z) / p.rz);
       h = Math.min(h, -0.3 + (h + 0.3) * smooth(0.55, 1.15, d));
     }
@@ -69,10 +72,14 @@ export class World {
   // how far (x, z) is into the nearest patch of a list of soft blobs: under 1 is inside. Each blob is an ellipse
   // { x, z, rx, rz, a } with a gently wobbly edge so it looks like it formed there
   patch(list, x, z) {
+    // every caller stops caring past about 1.2, and the wobble only changes the distance by 11% at most, so a blob
+    // that is clearly further than that (or than a nearer blob) is skipped before the costly wobble
     let best = 9;
     for (const p of list) {
       const a = p.a || 0, c = Math.cos(a), s = Math.sin(a), dx = x - p.x, dz = z - p.z;
       const u = (dx * c + dz * s) / p.rx, v = (-dx * s + dz * c) / p.rz;
+      const lim = Math.min(best, 1.3) / 0.89;
+      if (u * u + v * v >= lim * lim) continue;
       const d = Math.hypot(u, v) * (1 + 0.07 * Math.sin(3 * Math.atan2(v, u) + p.x * 2.1) + 0.04 * Math.sin(5 * Math.atan2(v, u) + p.z));
       if (d < best) best = d;
     }
@@ -388,6 +395,14 @@ export class World {
     }
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     geo.computeVertexNormals();
+    // sand deep under the sea can't be seen (the water is solid there), so those triangles are dropped: more than half
+    // of the mesh on most beaches
+    const idx = geo.index.array, keep = [];
+    for (let t = 0; t < idx.length; t += 3) {
+      const a = idx[t], b = idx[t + 1], c3 = idx[t + 2];
+      if (p.getY(a) > DEEP_CUT || p.getY(b) > DEEP_CUT || p.getY(c3) > DEEP_CUT) keep.push(a, b, c3);
+    }
+    geo.setIndex(keep);
     const m = new THREE.Mesh(geo, this.sandMat);
     m.receiveShadow = true;
     return m;
@@ -431,6 +446,7 @@ export class World {
           float s = step(0.985, hash(g)) * (0.5 + 0.5 * sin(uTime * 3.0 + hash(g + 1.0) * 6.28)) * k;
           c = mix(c, vec3(1.0), s * 0.8);
           float a = mix(0.62, 0.95, k);
+          a = mix(a, 1.0, smoothstep(0.42, 0.58, depth));   // solid where it is deep: the sand under there is not drawn
           a = max(a, foam);
           gl_FragColor = vec4(c * uTint, a);
         }`,

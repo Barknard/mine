@@ -22,6 +22,10 @@ const CRUISE_Y = 2.2;     // flying height in a chase: under the umbrellas and p
 const ROAM_Y = 3.1;       // lazy roaming height, above everything
 const ROAM_WALK = 0.85;   // strolling speed when nobody is in a hurry
 const DIVE_Y = 3.6;       // a diver comes in this high
+// each gull keeps its own height in a chase (never higher than the umbrellas, so they stay in the way), and its own
+// height when circling up high, so a flock does not fly into itself
+const LANES = [0, -0.36, -0.72];
+const CIRCLE_Y = [3.1, 2.7, 3.5, 2.35, 3.9, 4.3];
 const DIVE_R = 2.6;       // and starts its dive about this far out (across the sand)
 const DIVE_SPEED = 6.2;   // how fast it drops, flat out
 const DIVE_EYE = 0.5;     // the warning: how long it hangs in the air, wings up, before it drops
@@ -267,16 +271,17 @@ export class Gull {
       // fly round anything tall that is in the way (open umbrellas, palms, the lifeguard chair)
       if (this.circleT > 0) {
         // up high, circling round the spot to size it up, then down it comes
-        const R = 1.8, dc = Math.hypot(this.pos.x - ix, this.pos.z - iz);
+        // each gull on its own ring and at its own height, so circling gulls don't fly into each other head on
+        const R = 1.8 + 0.55 * (Math.floor(this.i / 3) % 2), dc = Math.hypot(this.pos.x - ix, this.pos.z - iz);
         if (dc < R + 1.0) {
           this.circleT -= dt;
           const a = Math.atan2(this.pos.z - iz, this.pos.x - ix) + this.circleDir * 0.8;
-          tx = ix + Math.cos(a) * R; tz = iz + Math.sin(a) * R; ty = ROAM_Y; steer = 3.2; this.landing = false;
-        } else { tx = ix; tz = iz; ty = ROAM_Y; this.landing = false; }
+          tx = ix + Math.cos(a) * R; tz = iz + Math.sin(a) * R; ty = CIRCLE_Y[this.i % 6]; steer = 3.2; this.landing = false;
+        } else { tx = ix; tz = iz; ty = CIRCLE_Y[this.i % 6]; this.landing = false; }
       } else {
       const wp = this.detour(world, ix, iz);
       tx = wp[0]; tz = wp[1];
-      ty = dh > 2.4 || wp.detour ? CRUISE_Y : iy + 0.25 + Math.max(0, dh - 0.4) * 0.8;
+      ty = dh > 2.4 || wp.detour ? CRUISE_Y + LANES[this.i % 3] : iy + 0.25 + Math.max(0, dh - 0.4) * 0.8;
       // never land on the kid: if the kid is right there, hover and wait a moment
       const kd = Math.hypot(kid.pos.x - ix, kid.pos.z - iz);
       // a diver comes in high, and once it is close with a clear line down (and no kid on the item), it dives
@@ -292,9 +297,12 @@ export class Gull {
       }
       if (!walker && kd < 0.6 && dh < 1.6 && this.hoverT < 1.5) { ty = Math.max(ty, iy + 1.1); cruise *= 0.5; this.hoverT += dt; }
       // close in: slow down and steer hard, like a bird coming in to land, so it never just circles the item
-      if (dh < 2.2 && !wp.detour) { steer = 9; this.landing = true; cruise = Math.min(cruise, 0.6 + dh * 1.4); } else this.landing = false;
+      if (dh < 2.2 && !wp.detour) { steer = 9; this.landing = true; cruise = Math.min(cruise, 0.6 + dh * 1.4); } else { this.landing = false; this.landTry = 0; }
       if (walker) {
         if (this.landing && !this.landSeen) { this.landSeen = true; this.landedNow = true; }   // coming in to land
+        // can't get down (the kid is standing on the spot, or the wind keeps pushing it off): forget walking, fly for it
+        if (this.landing) this.landTry = (this.landTry || 0) + dt;
+        if (this.landTry > 2.2) { this.plan.walk = false; this.landTry = 0; return; }
         if (dh < 0.3 && this.pos.y - iy < 0.5) { this.land(world); return; }
       } else if (dh < 0.4 && this.pos.y - iy < 0.55) { ctx.grab(this); }
       }
@@ -313,10 +321,11 @@ export class Gull {
     }
     // ---- steering: turn toward the target at a limited rate, keep apart from other gulls
     let dx = tx - this.pos.x, dz = tz - this.pos.z, sx = 0, sz = 0;
+    { const dl = Math.hypot(dx, dz) || 1; dx /= dl; dz /= dl; }
     for (const o of gulls) {
       if (o === this || o.carrying) continue;
       const ox = this.pos.x - o.pos.x, oz = this.pos.z - o.pos.z, od = Math.hypot(ox, oz), dy = this.pos.y - o.pos.y;
-      if (od < 1.0 && od > 1e-3 && Math.abs(dy) < 0.8 && !this.landing) { dx += ox / od * (1.0 - od) * 3; dz += oz / od * (1.0 - od) * 3; }
+      if (od < 1.0 && od > 1e-3 && Math.abs(dy) < 0.8 && !this.landing) { dx += ox / od * (1.0 - od) * 1.6; dz += oz / od * (1.0 - od) * 1.6; }
       // really close, like two birds after the same chip: they sidestep, and one goes over the top of the other
       if (od < 0.75 && Math.abs(dy) < 0.6) {
         const k = od > 1e-3 ? (0.75 - od) / od : 0;
@@ -336,7 +345,7 @@ export class Gull {
     let vx = Math.sin(this.heading) * this.speed, vz = Math.cos(this.heading) * this.speed;
     if (wind) {
       const g = 0.6 + wind.gust * 0.4 * Math.sin(time * 0.9 + this.i * 1.3) + 0.2 * Math.sin(time * 2.3);
-      const ws = this.state === 'chase' ? wind.strength : wind.strength * 0.4;
+      const ws = this.state === 'chase' ? wind.strength * (this.landing ? 0.35 : 1) : wind.strength * 0.4;   // birds land into the wind
       vx += wind.x * ws * g; vz += wind.z * ws * g;
     }
     this.pos.x += (vx + sx * 2.5) * dt; this.pos.z += (vz + sz * 2.5) * dt;

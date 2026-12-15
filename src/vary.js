@@ -8,10 +8,14 @@
 //   - rocks, shells, palms and umbrellas move a little
 //   - extra patches of mud or soft dune appear, more of them beach by beach (Big mode) and on later laps, in places
 //     that slow the straight way without closing anything off (mud only slows, it never blocks)
+//   - on beaches whose plan names another place for a mud patch or a ford (mudAlt, shallowsAlt), it moves there half
+//     the time, so a different gap is the muddy one, or the stream is waded somewhere else
 // What stays put: the castle walls and their gaps, the stream, the fords, the bridges, the fence and gate, the
 // boardwalks, so each beach keeps its own idea. First Beach is left alone while it is teaching.
 
 const rand = (a, b) => a + Math.random() * (b - a);
+// half the time, the blobs that alts names move to their other place
+const alt = (list, alts) => (alts && Math.random() < 0.5 ? list.map((b, i) => ({ ...b, ...((alts.find((m) => m.from === i) || {}).to) })) : list);
 
 // extra slow patches by beach (Big mode, first time round); Little mode gets a gentler list
 const EXTRA_BIG = [1, 2, 2, 3, 3, 4], EXTRA_LITTLE = [0, 1, 1, 1, 1, 1];
@@ -45,8 +49,8 @@ export function vary(L, { beach, lap = 0, little = false, teaching = false, coas
     pools: L.pools && L.pools.map(P),
     fence: L.fence && { ...L.fence, a: pt(L.fence.a), b: pt(L.fence.b) },
     walks: L.walks && L.walks.map((w) => ({ ...w, pts: w.pts.map(pt) })),
-    shallows: L.shallows && L.shallows.map(blob),
-    mud: L.mud && L.mud.map(blob),
+    shallows: L.shallows && alt(L.shallows, L.shallowsAlt).map(blob),
+    mud: L.mud && alt(L.mud, L.mudAlt).map(blob),
     soft: L.soft && L.soft.map(blob),
     wind: L.wind && (mirror ? { ...L.wind, x: L.wind.z, z: L.wind.x } : { ...L.wind }),
   };

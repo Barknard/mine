@@ -46,6 +46,8 @@ export const LEVELS = [
     ],
     // the nearer gap in the wall is all mud; the far gap is clean sand
     mud: [{ x: -1.75, z: 0.75, rx: 1.5, rz: 1.0, a: 0.83 }, { x: 2.0, z: 0.5, rx: 1.4, rz: 0.95, a: 0.4 }, { x: -3.6, z: -2.6, rx: 1.2, rz: 0.85, a: -0.5 }],
+    // half the time it is the far gap that is muddy and the near one that is clean
+    mudAlt: [{ from: 0, to: { x: 2.6, z: -3.3 } }],
     spawn: { near: 4, far: 9, prefer: far(-0.5), preferChance: 0.75 },
   },
   {
@@ -61,6 +63,8 @@ export const LEVELS = [
     ],
     // a shallow ford across the stream: no bridge to tap, but splashing across is slow
     shallows: [{ x: 2.95, z: -2.8, rx: 1.45, rz: 0.62, a: 0.69 }],
+    // half the time the ford is up the other end of the stream
+    shallowsAlt: [{ from: 0, to: { x: -3.05, z: 3.0 } }],
     mud: [{ x: -2.6, z: -1.2, rx: 1.4, rz: 0.95, a: 0.7 }, { x: 1.6, z: 2.4, rx: 1.0, rz: 0.75, a: -0.8 }],
     spawn: { near: 4, far: 9.5, prefer: far(-1.6), preferChance: 0.8 },
   },

@@ -10,6 +10,7 @@ import { built, sph, blobShadow } from './models.js';
 const G = 9;            // how fast drops fall
 const LIFE = 16;        // seconds a splat stays on the sand
 const MAX_SPLATS = 9;
+const EYE_COOL = 14;     // at most one splat in the eyes this often: more than that is just annoying; the rest bounce off the hat
 
 const CSS = `
 #eyes{position:fixed;inset:0;z-index:5;pointer-events:none;opacity:0}
@@ -126,6 +127,7 @@ export class Poop {
 
   // returns what happened this frame: [{ kind: 'kid' | 'splat' | 'shield' | 'sea', x, z }]
   update(dt, kid) {
+    this.eyeCool = Math.max(0, (this.eyeCool || 0) - dt);
     const ev = [];
     const w = this.world;
     for (let i = this.drops.length - 1; i >= 0; i--) {
@@ -142,7 +144,7 @@ export class Poop {
       // caught by something tall that is open overhead (an umbrella, a palm, the lifeguard chair)
       for (const b of w.gullBlocks) if (b.on() && Math.hypot(d.x - b.x, d.z - b.z) < b.r && d.y < (b.h || 2.2) + 0.1 && d.y > (b.h || 2.2) - 0.5) { done = 'shield'; break; }
       // on the kid (head height)
-      if (!done && kid && d.y < kid.pos.y + 1.05 && d.y > kid.pos.y + 0.4 && Math.hypot(d.x - kid.pos.x, d.z - kid.pos.z) < 0.42) done = 'kid';
+      if (!done && kid && d.y < kid.pos.y + 1.05 && d.y > kid.pos.y + 0.4 && Math.hypot(d.x - kid.pos.x, d.z - kid.pos.z) < 0.42) { done = this.eyeCool > 0 ? 'shield' : 'kid'; if (done === 'kid') this.eyeCool = EYE_COOL; }
       const ground = w.heightAt(d.x, d.z);
       if (!done && d.y <= Math.max(ground, 0) + 0.03) done = ground > 0.02 ? 'splat' : 'sea';
       if (!done) continue;
