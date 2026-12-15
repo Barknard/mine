@@ -11,6 +11,18 @@ export class Grid {
     this.open = new Uint8Array(N * N);
     this.best = new Uint8Array(N * N);   // as if every bridge were down and every gate open
     this.cost = new Float32Array(N * N).fill(1);   // seconds per unit walked, relative to plain sand (mud is slow)
+    this.minC = 1;
+    // scratch space for the path searches, reused every time (a search used to make three new arrays the size of the
+    // whole beach): a square's numbers only count when its stamp matches this search's
+    this.g = new Float32Array(N * N); this.from = new Int32Array(N * N);
+    this.seen = new Uint32Array(N * N); this.done = new Uint32Array(N * N); this.gen = 0;
+    this.heap = new Heap();
+  }
+  // start a new search: returns its stamp
+  fresh() {
+    if (++this.gen >= 0xfffffff0) { this.seen.fill(0); this.done.fill(0); this.gen = 1; }
+    this.heap.clear();
+    return this.gen;
   }
 
   cx(x) { return Math.floor((x - LO) / CELL); }
@@ -20,6 +32,8 @@ export class Grid {
   rebuild() {
     const w = this.world;
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) this.cost[j * N + i] = 1 / w.speedAt(this.wx(i), this.wx(j));
+    let minC = 1; for (let k = 0; k < this.cost.length; k++) if (this.cost[k] < minC) minC = this.cost[k];
+    this.minC = minC;
     this.fill(this.open);
     // the best case: lower every bridge and open every gate for a moment, measure, and put them back
     const saved = [];
@@ -55,12 +69,25 @@ export class Grid {
     return null;
   }
 
-  // a straight walk from a to b stays on open sand
+  // a straight walk from a to b stays on open sand: walks every square the line passes through (and both squares
+  // where it crosses exactly at a corner), so nothing in the way is missed and nothing is checked twice
   clear(ax, az, bx, bz, arr = this.open) {
-    const d = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.ceil(d / (CELL * 0.2)));
-    for (let k = 1; k <= n; k++) {
-      const t = k / n;
-      if (!this.free(ax + (bx - ax) * t, az + (bz - az) * t, arr)) return false;
+    let i = this.cx(ax), j = this.cx(az);
+    const gi = this.cx(bx), gj = this.cx(bz);
+    const ok = (i, j) => i >= 0 && j >= 0 && i < N && j < N && arr[j * N + i] === 1;
+    if (!ok(i, j)) return false;
+    const dx = bx - ax, dz = bz - az;
+    const si = dx > 0 ? 1 : -1, sj = dz > 0 ? 1 : -1;
+    const tdx = dx ? Math.abs(CELL / dx) : Infinity, tdz = dz ? Math.abs(CELL / dz) : Infinity;
+    let tx = dx ? ((dx > 0 ? LO + (i + 1) * CELL - ax : ax - (LO + i * CELL)) / Math.abs(dx)) : Infinity;
+    let tz = dz ? ((dz > 0 ? LO + (j + 1) * CELL - az : az - (LO + j * CELL)) / Math.abs(dz)) : Infinity;
+    let steps = Math.abs(gi - i) + Math.abs(gj - j) + 2;
+    while ((i !== gi || j !== gj) && steps-- > 0) {
+      if (Math.abs(tx - tz) < 1e-9) {          // through a corner: both neighbours must be open too
+        if (!ok(i + si, j) || !ok(i, j + sj)) return false;
+        i += si; j += sj; tx += tdx; tz += tdz;
+      } else if (tx < tz) { i += si; tx += tdx; } else { j += sj; tz += tdz; }
+      if (!ok(i, j)) return false;
     }
     return true;
   }
@@ -75,26 +102,25 @@ export class Grid {
     if (this.clear(start[0], start[1], goal[0], goal[1], arr)) return [goal];
     const si = this.cx(start[0]), sj = this.cx(start[1]), gi = this.cx(goal[0]), gj = this.cx(goal[1]);
     const S = sj * N + si, G = gj * N + gi;
-    const g = new Float32Array(N * N).fill(1e9), from = new Int32Array(N * N).fill(-1), shut = new Uint8Array(N * N);
-    const heap = new Heap();
+    const g = this.g, from = this.from, seen = this.seen, done = this.done, gen = this.fresh(), heap = this.heap;
     const h = (k) => { const i = k % N, j = (k / N) | 0; const dx = Math.abs(i - gi), dz = Math.abs(j - gj); return Math.max(dx, dz) + 0.4142 * Math.min(dx, dz); };
-    g[S] = 0; heap.push(S, h(S));
+    g[S] = 0; from[S] = -1; seen[S] = gen; heap.push(S, h(S));
     let found = false;
     while (heap.size) {
       const k = heap.pop();
-      if (shut[k]) continue;
+      if (done[k] === gen) continue;
       if (k === G) { found = true; break; }
-      shut[k] = 1;
+      done[k] = gen;
       const i = k % N, j = (k / N) | 0;
       for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
         if (!di && !dj) continue;
         const ni = i + di, nj = j + dj;
         if (ni < 0 || nj < 0 || ni >= N || nj >= N) continue;
         const nk = nj * N + ni;
-        if (arr[nk] !== 1 || shut[nk]) continue;
+        if (arr[nk] !== 1 || done[nk] === gen) continue;
         if (di && dj && (arr[j * N + ni] !== 1 || arr[nj * N + i] !== 1)) continue;   // no cutting corners
         const ng = g[k] + (di && dj ? 1.4142 : 1);
-        if (ng < g[nk]) { g[nk] = ng; from[nk] = k; heap.push(nk, ng + h(nk)); }
+        if (seen[nk] !== gen || ng < g[nk]) { seen[nk] = gen; g[nk] = ng; from[nk] = k; heap.push(nk, ng + h(nk)); }
       }
     }
     if (!found) return null;
@@ -143,27 +169,26 @@ export class Grid {
     if (!this.free(tx, tz, arr)) { goal = this.nearestFree(tx, tz, arr); if (!goal) return null; }
     const si = this.cx(start[0]), sj = this.cx(start[1]), gi = this.cx(goal[0]), gj = this.cx(goal[1]);
     const S = sj * N + si, G = gj * N + gi, C = this.cost;
-    let minC = 1; for (let k = 0; k < C.length; k++) if (C[k] < minC) minC = C[k];
-    const g = new Float32Array(N * N).fill(1e9), from = new Int32Array(N * N).fill(-1), shut = new Uint8Array(N * N);
-    const heap = new Heap();
+    const minC = this.minC;
+    const g = this.g, from = this.from, seen = this.seen, done = this.done, gen = this.fresh(), heap = this.heap;
     const h = (k) => { const i = k % N, j = (k / N) | 0; const dx = Math.abs(i - gi), dz = Math.abs(j - gj); return (Math.max(dx, dz) + 0.4142 * Math.min(dx, dz)) * minC; };
-    g[S] = 0; heap.push(S, h(S));
+    g[S] = 0; from[S] = -1; seen[S] = gen; heap.push(S, h(S));
     let found = false;
     while (heap.size) {
       const k = heap.pop();
-      if (shut[k]) continue;
+      if (done[k] === gen) continue;
       if (k === G) { found = true; break; }
-      shut[k] = 1;
+      done[k] = gen;
       const i = k % N, j = (k / N) | 0;
       for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
         if (!di && !dj) continue;
         const ni = i + di, nj = j + dj;
         if (ni < 0 || nj < 0 || ni >= N || nj >= N) continue;
         const nk = nj * N + ni;
-        if (arr[nk] !== 1 || shut[nk]) continue;
+        if (arr[nk] !== 1 || done[nk] === gen) continue;
         if (di && dj && (arr[j * N + ni] !== 1 || arr[nj * N + i] !== 1)) continue;
         const ng = g[k] + (di && dj ? 1.4142 : 1) * (C[k] + C[nk]) * 0.5;
-        if (ng < g[nk]) { g[nk] = ng; from[nk] = k; heap.push(nk, ng + h(nk)); }
+        if (seen[nk] !== gen || ng < g[nk]) { seen[nk] = gen; g[nk] = ng; from[nk] = k; heap.push(nk, ng + h(nk)); }
       }
     }
     if (!found) return null;
@@ -191,6 +216,97 @@ export class Grid {
     return out;
   }
 
+  // One search out from a point to every square of the beach at once. When many paths share an end (every gull
+  // heading for the item, every spot the item might pop up at), one flood and a cheap trace each beats a search each.
+  // weighted: by time (mud counts more), like fastPath; otherwise by length, like path.
+  flood(sx, sz, arr = this.open, weighted = false) {
+    let start = [sx, sz];
+    if (!this.free(sx, sz, arr)) { start = this.nearestFree(sx, sz, arr, 6); if (!start) return null; }
+    const S = this.cx(start[1]) * N + this.cx(start[0]), C = this.cost;
+    const g = new Float32Array(N * N).fill(1e9), from = new Int32Array(N * N).fill(-1), done = new Uint8Array(N * N);
+    const heap = this.heap; heap.clear();
+    g[S] = 0; heap.push(S, 0);
+    while (heap.size) {
+      const k = heap.pop();
+      if (done[k]) continue;
+      done[k] = 1;
+      const i = k % N, j = (k / N) | 0;
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+        if (!di && !dj) continue;
+        const ni = i + di, nj = j + dj;
+        if (ni < 0 || nj < 0 || ni >= N || nj >= N) continue;
+        const nk = nj * N + ni;
+        if (arr[nk] !== 1 || done[nk]) continue;
+        if (di && dj && (arr[j * N + ni] !== 1 || arr[nj * N + i] !== 1)) continue;
+        let step = di && dj ? 1.4142 : 1;
+        if (weighted) step *= (C[k] + C[nk]) * 0.5;
+        const ng = g[k] + step;
+        if (ng < g[nk]) { g[nk] = ng; from[nk] = k; heap.push(nk, ng); }
+      }
+    }
+    return { start, S, g, from, arr, weighted };
+  }
+  // the way from a flood's start out to (tx, tz), as path or fastPath would give it (null if there is none)
+  routeFrom(f, tx, tz) {
+    if (!f) return null;
+    const arr = f.arr;
+    let goal = [tx, tz];
+    if (!this.free(tx, tz, arr)) { goal = this.nearestFree(tx, tz, arr); if (!goal) return null; }
+    const G = this.cx(goal[1]) * N + this.cx(goal[0]);
+    if (f.g[G] >= 1e9) return null;
+    if (!f.weighted && this.clear(f.start[0], f.start[1], goal[0], goal[1], arr)) return [goal];
+    const cells = [];
+    for (let k = G; k !== -1 && k !== f.S; k = f.from[k]) cells.push([this.wx(k % N), this.wx((k / N) | 0)]);
+    cells.reverse();
+    if (cells.length) cells[cells.length - 1] = goal; else cells.push(goal);
+    return f.weighted ? this.pullFast([f.start, ...cells], arr) : this.pull(f.start, cells, arr);
+  }
+  // the way from (sx, sz) in to a flood's start (a walk toward the point the flood came from)
+  routeTo(f, sx, sz) {
+    if (!f) return null;
+    const arr = f.arr;
+    let start = [sx, sz];
+    if (!this.free(sx, sz, arr)) { start = this.nearestFree(sx, sz, arr, 6); if (!start) return null; }
+    const A = this.cx(start[1]) * N + this.cx(start[0]);
+    if (f.g[A] >= 1e9) return null;
+    const goal = f.start;
+    if (!f.weighted && this.clear(start[0], start[1], goal[0], goal[1], arr)) return [goal];
+    const cells = [];
+    for (let k = f.from[A]; k !== -1 && k !== f.S; k = f.from[k]) cells.push([this.wx(k % N), this.wx((k / N) | 0)]);
+    cells.push(goal);
+    return f.weighted ? this.pullFast([start, ...cells], arr) : this.pull(start, cells, arr);
+  }
+  // pull the string tight: skip every point that can be seen from the last kept one
+  pull(start, cells, arr) {
+    const out = [];
+    let ax = start[0], az = start[1], k = 0;
+    while (k < cells.length) {
+      let far = k;
+      for (let m = cells.length - 1; m > k; m--) if (this.clear(ax, az, cells[m][0], cells[m][1], arr)) { far = m; break; }
+      out.push(cells[far]);
+      ax = cells[far][0]; az = cells[far][1];
+      k = far + 1;
+    }
+    return out;
+  }
+  // pull the string, but only where the straight cut is no slower than the way round (P starts with the start point)
+  pullFast(P, arr) {
+    const cum = [0];
+    for (let k = 1; k < P.length; k++) cum.push(cum[k - 1] + this.segTime(P[k - 1][0], P[k - 1][1], P[k][0], P[k][1]));
+    const out = [];
+    let a = 0;
+    while (a < P.length - 1) {
+      let m = P.length - 1;
+      for (; m > a + 1; m--) {
+        if (!this.clear(P[a][0], P[a][1], P[m][0], P[m][1], arr)) continue;
+        if (this.segTime(P[a][0], P[a][1], P[m][0], P[m][1]) <= cum[m] - cum[a] + 0.02) break;
+      }
+      out.push(P[m]);
+      a = m;
+    }
+    return out;
+  }
+
   length(sx, sz, pts) {
     if (!pts) return Infinity;
     let L = 0, x = sx, z = sz;
@@ -201,6 +317,7 @@ export class Grid {
 
 class Heap {
   constructor() { this.k = []; this.p = []; }
+  clear() { this.k.length = 0; this.p.length = 0; }
   get size() { return this.k.length; }
   push(key, pri) {
     const k = this.k, p = this.p;

@@ -31,7 +31,12 @@ export const cyl = (r0, r1, h, n = 12) => new THREE.CylinderGeometry(r0, r1, h, 
 export const cone = (r, h, n = 12) => new THREE.ConeGeometry(r, h, n);
 // The kid and the gulls are the things the eye follows, and they cost little now (the gulls are drawn all at once):
 // rounder heads and bodies for them only.
-const sphHi = (r, sx = 1, sy = 1, sz = 1, w = 22, h = 16) => sph(r, sx, sy, sz, Math.max(w, Math.round(r * 120 + 8)), Math.max(h, Math.round(r * 90 + 6)));
+// (the detail follows the sphere's real size after scaling: a unit sphere squashed down to a tummy is small, and must
+// not get the segments of a sphere a metre across)
+const sphHi = (r, sx = 1, sy = 1, sz = 1, w = 22, h = 16) => {
+  const R = r * Math.max(sx, sy, sz);
+  return sph(r, sx, sy, sz, Math.max(w, Math.round(R * 120 + 8)), Math.max(h, Math.round(R * 90 + 6)));
+};
 const builtPart = (fn, thick) => built(fn, thick);
 function proxyPart(fn, thick = 0.018) { const g = new THREE.Group(); g.userData.part = { fn, thick }; return g; }
 export function built(fn, thick = 0.018) { const pb = new PartBuilder(); fn(pb, mats()); return pb.build(new THREE.Group(), { thickness: thick }); }

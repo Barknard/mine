@@ -39,6 +39,8 @@
 import * as THREE from 'three';
 import { itemModel, ITEM_SHAPE_COUNT } from './models.js';
 import { LEVELS, tierFor, EXTRA_GULLS } from './levels.js';
+import { vary } from './vary.js';
+import { World } from './world.js';
 import { Poop } from './poop.js';
 import { Gull } from './gulls.js';
 import { KID_SPEED } from './kid.js';
@@ -46,13 +48,17 @@ import { KID_SPEED } from './kid.js';
 // how much of the time lost by walking the shortest way (through mud) instead of the quick way is still forgiven,
 // beach by beach; Little mode never goes under LITTLE_SLACK
 const TIP_HOLD = 1.5;   // seconds a new tip stays up before a tap can answer it
+// (Big mode stops forgiving the slow way much sooner: by Umbrellas you need the quick way)
 const SLACK = [1, 0.8, 0.65, 0.5, 0.4, 0.3], LAP_SLACK = 0.2, LITTLE_SLACK = 0.8;
+const BIG_SLACK = [1, 0.55, 0.35, 0.2, 0.1, 0.05], BIG_LAP_SLACK = 0;
 const LUCK = 0.1;   // the chance of an unlucky round in Big mode
 import { Coach } from './coach.js';
 
 const MODES = {
   little: { reaction: 1.6, margin: [1.9, 1.05], minD: 0.8, cruise: [3.2, 4.0], walk: [1.3, 1.7], walkChance: 0.35, toggle: 1.8, rubber: 0.85, win: 0.08, loss: 0.18, mercy: 1.5, spot: [0.6, 0.35] },
-  big:    { reaction: 0.8, margin: [1.75, 0.7], minD: 0.3, cruise: [4.0, 5.6], walk: [1.7, 2.2], walkChance: 0.45, toggle: 1.2, rubber: 0, win: 0.1, loss: 0.18, mercy: 0.6, spot: [0.3, 0.22] },
+  // Big: a tighter head start that climbs faster with each catch (win) and gives less back for a loss, so a kid who
+  // keeps winning soon meets gulls that make them find the quick way
+  big:    { reaction: 0.7, margin: [1.6, 0.62], minD: 0.3, cruise: [4.0, 5.6], walk: [1.7, 2.2], walkChance: 0.5, toggle: 1.1, rubber: 0, win: 0.14, loss: 0.12, mercy: 0.35, spot: [0.28, 0.18] },
 };
 
 export class Game {
@@ -89,7 +95,7 @@ export class Game {
   }
   // the next new thing on this beach to show, the first time it turns up (one stop before an item, never two at once)
   nextIntro() {
-    const L = LEVELS[this.beach], done = this.tut.done, w = this.world;
+    const L = this.level, done = this.tut.done, w = this.world;
     const at = (x, z, up = 0.8) => { const v = new THREE.Vector3(x, Math.max(w.heightAt(x, z), 0) + up, z); return () => v; };
     const thing = (k) => L.things.find((t) => t.t === k);
     const tog = (k) => w.toggles.find((t) => t.kind === k && !t.on);
@@ -135,25 +141,29 @@ export class Game {
   resetHowTo() { this.tut.done.clear(); this.tut.step = null; this.coach.hide(); this.lap = 0; }
 
   get M() { return MODES[this.mode]; }
-  get level() { return LEVELS[this.beach]; }
+  get level() { return this.L || LEVELS[this.beach]; }
 
   setMode(m) { if (MODES[m]) { this.mode = m; } }
 
   loadBeach(i) {
     if (i >= LEVELS.length) this.lap += Math.floor(i / LEVELS.length);   // all six done: round again, tougher
     this.beach = ((i % LEVELS.length) + LEVELS.length) % LEVELS.length;
-    const L = this.level;
-    this.tier = tierFor(this.beach, this.lap);
+    const howTo = this.beach === 0 && !this.lap && ['walk', 'item', 'mine', 'umbrella', 'walker'].some((id) => !this.tut.done.has(id));
+    // a fresh version of the beach every time it loads (see vary.js)
+    const L = this.L = vary(LEVELS[this.beach], { beach: this.beach, lap: this.lap, little: this.mode === 'little', teaching: howTo,
+      coast: (x, z, m) => World.prototype.coast.call({ flip: m }, x, z) });
+    this.tier = tierFor(this.beach, this.lap, this.mode === 'big');
     this.poop.clear();
     this.world.load(L);
     this.grid.rebuild();
     this.kid.place(L.kid.x, L.kid.z);
     for (const g of this.gulls) g.dispose(this.scene);
-    const starts = L.gulls.concat(EXTRA_GULLS).slice(0, Math.max(3, this.tier.gulls));
+    const extra = L.mirrored ? EXTRA_GULLS.map((p) => ({ x: p.z, z: p.x })) : EXTRA_GULLS;
+    const starts = L.gulls.concat(extra).slice(0, Math.max(3, this.tier.gulls));
     this.gulls = starts.map((p, k) => new Gull(this.scene, k, { x: p.x * 0.82, z: p.z * 0.82 }, this.audio, this.grid));
     this.gulls.forEach((g) => this.nextPoop(g, true));
     this.tut.step = null; this.coach.hide();
-    this.tut.active = this.beach === 0 && !this.lap && ['walk', 'item', 'mine', 'umbrella', 'walker'].some((id) => !this.tut.done.has(id));
+    this.tut.active = howTo;
     this.tut.round = 0;
     this.clearItem();
     this.kidScore = 0; this.streak = 0;
@@ -174,8 +184,12 @@ export class Game {
     const L = this.level, s = L.spawn, kid = this.kid.pos, grid = this.grid, w = this.world;
     // on a beach with slow and fast ground, most items go where the quick way round beats the straight way by the
     // most (out of a few good spots), so the route matters; the rest are anywhere
-    const want = this.terrain && !this.tut.active && Math.random() < 0.8 ? 6 : 1;
+    const big = this.mode === 'big' && this.tier.n >= 1;
+    const want = this.terrain && !this.tut.active && Math.random() < (big ? 0.92 : 0.8) ? (big ? 9 : 6) : 1;
     const found = [];
+    // one search out from the kid serves every spot tried (the shortest way, and the quick way when it matters)
+    const fromKid = grid.flood(kid.x, kid.z, grid.best);
+    let fastFromKid = null;
     for (let tries = 0; tries < 160 && found.length < want; tries++) {
       const x = (Math.random() * 2 - 1) * 6.4, z = (Math.random() * 2 - 1) * 6.4;
       if (!grid.free(x, z, grid.best) || w.coast(x, z) < 0.9) continue;
@@ -186,17 +200,20 @@ export class Game {
       if (tries < 130 && this.gulls.some((g) => Math.hypot(x - g.pos.x, z - g.pos.z) < 2.6)) continue;   // not right under a gull
       if (w.toggles.some((t) => t.kind === 'umbrella' && Math.hypot(x - t.x, z - t.z) < 1.6)) continue;
       if (w.speedAt(x, z) < 0.95 && tries < 140) continue;   // not sitting in the mud or the water
-      const p = grid.path(kid.x, kid.z, x, z, grid.best);
+      const p = grid.routeFrom(fromKid, x, z);
       if (!p) continue;
       const end = p[p.length - 1];
       if (Math.hypot(end[0] - x, end[1] - z) > 0.2) continue;
       let gap = 0;
-      if (want > 1) { const q = grid.fastPath(kid.x, kid.z, x, z, grid.best); gap = grid.pathTime(kid.x, kid.z, p) - grid.pathTime(kid.x, kid.z, q); }
+      if (want > 1) {
+        fastFromKid = fastFromKid || grid.flood(kid.x, kid.z, grid.best, true);
+        gap = grid.pathTime(kid.x, kid.z, p) - grid.pathTime(kid.x, kid.z, grid.routeFrom(fastFromKid, x, z));
+      }
       found.push({ x, z, gap });
     }
     if (found.length) {
       const best = found.reduce((a, b) => (b.gap > a.gap ? b : a));
-      return best.gap > 0.6 ? [best.x, best.z] : [found[0].x, found[0].z];
+      return best.gap > (big ? 0.4 : 0.6) ? [best.x, best.z] : [found[0].x, found[0].z];
     }
     const f = grid.nearestFree(0, 0, grid.best);
     return f || [0, 0];
@@ -222,9 +239,10 @@ export class Game {
   // how much of the shortest-way-through-the-mud time is still forgiven on this beach
   get slack() {
     if (this.tut.active) return 1;
-    let s = this.lap ? LAP_SLACK : SLACK[this.beach];
-    if (this.mode === 'little') s = Math.max(s, LITTLE_SLACK);
-    if (this.streak === 2) s = Math.min(1, s + 0.3);     // two lost in a row: forgive more before the third
+    const big = this.mode === 'big';
+    let s = this.lap ? (big ? BIG_LAP_SLACK : LAP_SLACK) : (big ? BIG_SLACK : SLACK)[this.beach];
+    if (!big) s = Math.max(s, LITTLE_SLACK);
+    if (this.streak === 2) s = Math.min(1, s + (big ? 0.15 : 0.3));     // two lost in a row: forgive more before the third
     return s;
   }
   get terrain() { const L = this.level; return !!(L.mud || L.shallows || L.soft || L.walks); }
@@ -285,7 +303,7 @@ export class Game {
     const showWalker = tutRound >= 3 && !this.tut.done.has('walker');
     this.planGulls(x, z, walkSpeed, tutRound, showWalker);
     // the fair time: nobody gets there before it
-    const margin = THREE.MathUtils.lerp(M.margin[0], M.margin[1], d) * (this.mode === 'big' ? 1 - Math.min(0.1, 0.02 * this.tier.n) : 1);
+    const margin = THREE.MathUtils.lerp(M.margin[0], M.margin[1], d) * (this.mode === 'big' ? 1 - Math.min(0.18, 0.03 * this.tier.n) : 1);
     let T = kidETA * margin;
     // a gull may go and stand in the way (it is not racing this time, and the kid gets a little extra for it)
     const blocker = tutRound ? null : this.pickBlocker(x, z, now || grid.path(kid.x, kid.z, x, z, grid.best));
@@ -301,7 +319,9 @@ export class Game {
     if (tutRound >= 2) this.teachingGull(T, etas, showWalker, walkSpeed);
     // they never all spot it in the same moment: one goes first, the others a beat or two later
     const order = this.spotAt.map((s, k) => k).sort((a, b) => this.spotAt[a] - this.spotAt[b]);
-    order.forEach((k, n) => { if (n && this.gulls[k] !== this.luck) this.spotAt[k] += n * (0.3 + Math.random() * 0.5); });
+    // (Big mode, later beaches: they work as a gang, the next ones close behind the first)
+    const gang = this.mode === 'big' ? Math.max(0.35, 1 - 0.12 * this.tier.n) : 1;
+    order.forEach((k, n) => { if (n && this.gulls[k] !== this.luck) this.spotAt[k] += n * (0.3 + Math.random() * 0.5) * gang; });
     // the gulls keep roaming while they wait, so what counts is when each would arrive: it spots the item just in time
     // for that, from wherever it has wandered to by then (and never wanders closer than it started)
     this.arriveAt = this.spotAt.map((s, k) => s + etas[k]);
@@ -478,7 +498,9 @@ export class Game {
   // which gulls walk this round, and where they land
   planGulls(x, z, walkSpeed, tutRound, showWalker) {
     const M = this.M;
+    this.toItem = this.grid.flood(x, z);   // one search out from the item serves every gull's walk in
     const cands = this.gulls.map((g) => (g.walking && this.groundPlan(g, x, z, walkSpeed)) || this.walkPlan(g, x, z, walkSpeed));
+    this.toItem = null;
     for (const g of this.gulls) g.plan = { walk: false };   // (a gull on the sand stays there until it spots)
     if (tutRound === 1 || tutRound === 2) return;           // the how-to keeps it simple at first
     const ks = this.gulls.map((g, k) => k).sort(() => Math.random() - 0.5);
@@ -499,7 +521,7 @@ export class Game {
 
   // a walking plan for a gull already standing on the sand: straight from where it is, if it is not too far
   groundPlan(g, x, z, walkSpeed) {
-    const path = this.grid.path(g.pos.x, g.pos.z, x, z);
+    const path = this.toItem ? this.grid.routeTo(this.toItem, g.pos.x, g.pos.z) : this.grid.path(g.pos.x, g.pos.z, x, z);
     if (!path || !path.length) return null;
     const end = path[path.length - 1];
     if (Math.hypot(end[0] - x, end[1] - z) > 0.3) return null;
@@ -521,7 +543,7 @@ export class Game {
         const lx = x + (ux * c - uz * s) * r, lz = z + (uz * c + ux * s) * r;
         if (!grid.free(lx, lz) || w.coast(lx, lz) < 0.5) continue;
         if (w.gullBlocks.some((b) => b.on() && Math.hypot(lx - b.x, lz - b.z) < b.r + 0.3)) continue;
-        const path = grid.path(lx, lz, x, z);
+        const path = this.toItem ? grid.routeTo(this.toItem, lx, lz) : grid.path(lx, lz, x, z);
         if (!path || !path.length) continue;
         const end = path[path.length - 1];
         if (Math.hypot(end[0] - x, end[1] - z) > 0.3) continue;

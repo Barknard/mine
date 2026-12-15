@@ -36,13 +36,16 @@ export class World {
   }
 
   // ---------------------------------------------------------------- shape of the land
+  // (a mirrored beach flips the island with it: see vary.js)
   coast(x, z) {
+    if (this.flip) { const t = x; x = z; z = t; }
     const r = Math.pow(x ** 4 + z ** 4, 0.25);
     const a = Math.atan2(z, x);
     return 7.05 + 0.32 * Math.sin(3 * a + 1) + 0.18 * Math.sin(5 * a + 2.3) - r;
   }
   baseHeight(x, z) {
     const c = this.coast(x, z);
+    if (this.flip) { const t = x; x = z; z = t; }
     const n = 0.035 * Math.sin(x * 1.3 + z * 0.4) * Math.cos(z * 1.1 - x * 0.3) + 0.02 * Math.sin(x * 3.1 + 1) * Math.sin(z * 2.7);
     return -0.9 + 1.06 * smooth(-1.6, 0.6, c) + n * smooth(-0.5, 1, c);
   }
@@ -162,6 +165,7 @@ export class World {
   // ---------------------------------------------------------------- building a level
   load(level) {
     this.level = level;
+    this.flip = !!level.mirrored;
     for (const c of [...this.group.children]) { this.group.remove(c); c.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); }
     this.toggles = []; this.kidBlocks = []; this.gullBlocks = []; this.fence = null; this.gate = null;
     this.group.add(this.makeSand());

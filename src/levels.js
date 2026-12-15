@@ -138,7 +138,23 @@ export const TIERS = [
   { gulls: 5, speed: 1.12, poop: 5, aim: 0.5, block: 0.5, shoo: true, dive: 0.4 },     // Garden Gate: a gull gets in your way
   { gulls: 5, speed: 1.15, poop: 6, aim: 0.6, block: 0.6, shoo: true, dive: 0.45 },    // Windy Day: all of it, in the wind
 ];
-export function tierFor(beach, lap) {
+// Big mode climbs harder and sooner: a fourth gull on Castles, aimed poop from The Stream, a gull in the way from
+// Umbrellas, more divers, and quicker gulls every beach. The new ideas still arrive in the same order with the same
+// first-time tips; they just come on stronger. (Little mode keeps TIERS: a calm climb for a toddler.)
+export const BIG_TIERS = [
+  { gulls: 3, speed: 1.00, poop: 0, aim: 0, block: 0, shoo: false, dive: 0 },          // First Beach: the how-to
+  { gulls: 4, speed: 1.07, poop: 5, aim: 0, block: 0, shoo: false, dive: 0.35 },       // Castles
+  { gulls: 4, speed: 1.14, poop: 6, aim: 0.3, block: 0, shoo: true, dive: 0.45 },      // The Stream
+  { gulls: 5, speed: 1.21, poop: 7, aim: 0.55, block: 0.35, shoo: true, dive: 0.5 },   // Umbrellas
+  { gulls: 5, speed: 1.28, poop: 7, aim: 0.65, block: 0.6, shoo: true, dive: 0.55 },   // Garden Gate
+  { gulls: 6, speed: 1.35, poop: 8, aim: 0.75, block: 0.7, shoo: true, dive: 0.6 },    // Windy Day
+];
+export function tierFor(beach, lap, big = false) {
+  if (big) {
+    if (!lap) return { ...BIG_TIERS[beach], n: beach };
+    return { gulls: 6, speed: Math.min(1.6, 1.35 + 0.08 * lap), poop: Math.min(11, 8 + lap), aim: Math.min(0.9, 0.75 + 0.08 * lap),
+      block: Math.min(0.85, 0.7 + 0.08 * lap), shoo: true, dive: Math.min(0.75, 0.6 + 0.06 * lap), n: beach + 6 * lap };
+  }
   if (!lap) return { ...TIERS[beach], n: beach };
   // the second time round and after: everything on, a step up each lap
   return { gulls: Math.min(6, 5 + lap), speed: Math.min(1.3, 1.15 + 0.05 * lap), poop: Math.min(9, 6 + lap),
