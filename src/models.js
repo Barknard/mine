@@ -2,7 +2,7 @@
 // outlines. The kid, the gulls, the mystery item and the beach things (rocks, castles, umbrellas, palms, the bridge,
 // the fence and gate, the lifeguard chair).
 import * as THREE from 'three';
-import { toon, PartBuilder } from './toon.js';
+import { toon, PartBuilder, bakeGroups, bakedToon, concatGeometries } from './toon.js';
 
 let M = null;
 export function mats() {
@@ -29,10 +29,16 @@ export const sph = (r, sx = 1, sy = 1, sz = 1, w = 14, h = 10) => new THREE.Sphe
 export const box = (x, y, z) => new THREE.BoxGeometry(x, y, z);
 export const cyl = (r0, r1, h, n = 12) => new THREE.CylinderGeometry(r0, r1, h, n);
 export const cone = (r, h, n = 12) => new THREE.ConeGeometry(r, h, n);
+// The kid and the gulls are the things the eye follows, and they cost little now (the gulls are drawn all at once):
+// rounder heads and bodies for them only.
+const sphHi = (r, sx = 1, sy = 1, sz = 1, w = 22, h = 16) => sph(r, sx, sy, sz, Math.max(w, Math.round(r * 120 + 8)), Math.max(h, Math.round(r * 90 + 6)));
+const builtPart = (fn, thick) => built(fn, thick);
+function proxyPart(fn, thick = 0.018) { const g = new THREE.Group(); g.userData.part = { fn, thick }; return g; }
 export function built(fn, thick = 0.018) { const pb = new PartBuilder(); fn(pb, mats()); return pb.build(new THREE.Group(), { thickness: thick }); }
 
 // a soft round shadow that sits on the sand under things that move (cheaper than real shadows for small, fast things)
 let blobTex = null;
+const blobGeos = new Map();
 export function blobShadow(r = 0.4, opacity = 0.28) {
   if (!blobTex) {
     const c = document.createElement('canvas'); c.width = c.height = 64;
@@ -42,8 +48,9 @@ export function blobShadow(r = 0.4, opacity = 0.28) {
     g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
     blobTex = new THREE.CanvasTexture(c);
   }
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(r * 2, r * 2).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, opacity, depthWrite: false }));
+  // the square is shared by every shadow of the same size; each keeps its own see-through-ness
+  if (!blobGeos.has(r)) blobGeos.set(r, new THREE.PlaneGeometry(r * 2, r * 2).rotateX(-Math.PI / 2));
+  const m = new THREE.Mesh(blobGeos.get(r), new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, opacity, depthWrite: false }));
   m.renderOrder = 1;
   return m;
 }
@@ -54,14 +61,14 @@ export function kidModel() {
   const root = new THREE.Group();
   const body = new THREE.Group(); root.add(body);
   body.add(built((pb, m) => {
-    pb.add(sph(1, 0.2, 0.22, 0.17), m.suit, 0, 0.42, 0);                 // round tummy
+    pb.add(sphHi(1, 0.2, 0.22, 0.17), m.suit, 0, 0.42, 0);                 // round tummy
     pb.add(sph(0.035), m.suitDot, -0.07, 0.48, 0.15, 0, 0, 0, false);
     pb.add(sph(0.03), m.suitDot, 0.08, 0.38, 0.155, 0, 0, 0, false);
     pb.add(sph(0.028), m.suitDot, 0.02, 0.56, 0.12, 0, 0, 0, false);
   }));
   const head = new THREE.Group(); head.position.set(0, 0.74, 0); body.add(head);
   head.add(built((pb, m) => {
-    pb.add(sph(0.2, 1, 0.95, 1), m.skin, 0, 0, 0);
+    pb.add(sphHi(0.2, 1, 0.95, 1), m.skin, 0, 0, 0);
     pb.add(sph(0.05, 1.1, 0.8, 0.8), m.skin, 0, -0.02, 0.19, 0, 0, 0, false);  // nose button
     for (const s of [-1, 1]) {
       pb.add(sph(0.032, 0.9, 1.2, 0.7), m.black, s * 0.075, 0.03, 0.175, 0, 0, 0, false);
@@ -70,11 +77,11 @@ export function kidModel() {
       pb.add(sph(0.045, 0.6, 1, 0.8), m.skin, s * 0.2, 0, 0, 0, 0, 0, false);  // ears
     }
     pb.add(new THREE.TorusGeometry(0.045, 0.012, 6, 12, Math.PI).rotateZ(Math.PI), m.black, 0, -0.07, 0.17, 0, 0, 0, false); // smile
-    pb.add(sph(0.18, 1.08, 0.6, 1.05), m.hair, 0, 0.05, -0.05, 0, 0, 0, false);
+    pb.add(sphHi(0.18, 1.08, 0.6, 1.05), m.hair, 0, 0.05, -0.05, 0, 0, 0, false);
   }));
   const hat = built((pb, m) => {
     pb.add(cyl(0.34, 0.34, 0.03, 20), m.hat, 0, 0, 0);
-    pb.add(sph(0.2, 1, 0.75, 1, 16, 8), m.hat, 0, 0.06, 0);
+    pb.add(sphHi(0.2, 1, 0.75, 1, 16, 8), m.hat, 0, 0.06, 0);
     pb.add(cyl(0.205, 0.205, 0.05, 20), m.hatBand, 0, 0.04, 0, 0, 0, 0, false);
   });
   hat.position.set(0, 0.12, -0.01); hat.rotation.x = -0.12; head.add(hat);
@@ -90,7 +97,7 @@ export function kidModel() {
     const leg = new THREE.Group(); leg.position.set(s * 0.085, 0.28, 0); root.add(leg);
     leg.add(built((pb, m) => {
       pb.add(cyl(0.055, 0.05, 0.22, 8), m.skin, 0, -0.11, 0);
-      pb.add(sph(1, 0.065, 0.04, 0.09), m.skin, 0, -0.24, 0.03);
+      pb.add(sphHi(1, 0.065, 0.04, 0.09), m.skin, 0, -0.24, 0.03);
     }, 0.014));
     legs.push(leg);
   }
@@ -102,18 +109,20 @@ export function kidModel() {
 
 // ------------------------------------------------------------------ the gull
 // Bigger and chattier than the Excavate gull. Wings are two joints each so the flap curls at the tips.
-export function gullModel() {
+// proxy: build only the jointed skeleton of empty groups; the flock (flock.js) draws every gull's parts in one go.
+export function gullModel(proxy = false) {
+  const built = proxy ? proxyPart : builtPart;
   const root = new THREE.Group();
   const body = new THREE.Group(); root.add(body);     // banks and pitches in flight
   body.add(built((pb, m) => {
-    pb.add(sph(1, 0.17, 0.16, 0.36), m.white, 0, 0, 0);
-    pb.add(sph(1, 0.15, 0.08, 0.3), m.gullBack, 0, 0.07, -0.04);
+    pb.add(sphHi(1, 0.17, 0.16, 0.36), m.white, 0, 0, 0);
+    pb.add(sphHi(1, 0.15, 0.08, 0.3), m.gullBack, 0, 0.07, -0.04);
     pb.add(box(0.2, 0.03, 0.18), m.gullWing, 0, 0.02, -0.38, -0.12, 0, 0);   // tail
     pb.add(box(0.14, 0.032, 0.08), m.gullTip, 0, 0.02, -0.46, -0.12, 0, 0, false);
   }));
   const head = new THREE.Group(); head.position.set(0, 0.13, 0.28); body.add(head);
   head.add(built((pb, m) => {
-    pb.add(sph(0.12, 1, 0.95, 1.05), m.white, 0, 0, 0);
+    pb.add(sphHi(0.12, 1, 0.95, 1.05), m.white, 0, 0, 0);
     for (const s of [-1, 1]) {
       pb.add(sph(0.026), m.black, s * 0.075, 0.035, 0.06, 0, 0, 0, false);
       pb.add(sph(0.008), m.white, s * 0.08, 0.045, 0.08, 0, 0, 0, false);
@@ -153,11 +162,11 @@ export function gullModel() {
 // ------------------------------------------------------------------ the item
 // Never defined: a softly glowing, wobbling mystery shape that is different every round.
 const ITEM_SHAPES = [
-  () => new THREE.IcosahedronGeometry(0.22, 1),
-  () => new THREE.TorusKnotGeometry(0.13, 0.05, 48, 8, 2, 3),
+  () => new THREE.IcosahedronGeometry(0.22, 2),
+  () => new THREE.TorusKnotGeometry(0.13, 0.05, 96, 12, 2, 3),
   () => new THREE.OctahedronGeometry(0.24, 0).scale(1, 1.35, 1),
   () => new THREE.DodecahedronGeometry(0.22, 0),
-  () => new THREE.TorusGeometry(0.15, 0.07, 10, 20),
+  () => new THREE.TorusGeometry(0.15, 0.07, 14, 32),
   () => new THREE.CapsuleGeometry(0.1, 0.18, 6, 12).rotateZ(0.6),
   () => {   // a lumpy blob
     const g = new THREE.IcosahedronGeometry(0.22, 2);
@@ -173,16 +182,22 @@ const ITEM_SHAPES = [
   () => new THREE.TetrahedronGeometry(0.26, 0),
 ];
 export const ITEM_SHAPE_COUNT = ITEM_SHAPES.length;
+// The shapes are built once and shared; each round's item only gets its own color.
+const itemGeos = new Map();
 export function itemModel(shape = 0) {
-  const g = ITEM_SHAPES[shape % ITEM_SHAPES.length]();
+  const k = shape % ITEM_SHAPES.length;
+  if (!itemGeos.has(k)) {
+    const pb = new PartBuilder();
+    pb.add(ITEM_SHAPES[k](), toon(0xffd95a, { emissive: 0x6a4a10 }), 0, 0, 0);
+    const tmp = pb.build(new THREE.Group(), { thickness: 0.02, shadows: false });
+    itemGeos.set(k, tmp.children.map((c) => [c.geometry, c.material.isMeshToonMaterial ? null : c.material, c.renderOrder]));
+  }
   const mat = toon(0xffd95a, { emissive: 0x6a4a10 });
   const root = new THREE.Group();
   const spin = new THREE.Group(); root.add(spin);
-  const pb = new PartBuilder();
-  pb.add(g, mat, 0, 0, 0);
-  pb.build(spin, { thickness: 0.02, shadows: false });
+  for (const [geo, m, order] of itemGeos.get(k)) { const mesh = new THREE.Mesh(geo, m || mat); mesh.renderOrder = order; spin.add(mesh); }
   const shadow = blobShadow(0.3, 0.3);
-  return { root, spin, mat, shadow };
+  return { root, spin, mat, shadow, dispose() { mat.dispose(); shadow.material.dispose(); } };
 }
 
 // ------------------------------------------------------------------ beach things
@@ -220,35 +235,65 @@ export function umbrellaModel(colors = 0) {
   const canopy = new THREE.Group(); canopy.position.y = 2.35; root.add(canopy);
   const m = mats();
   const pair = [[m.umbA, m.umbB], [m.umbC, m.umbB], [m.umbD, m.umbA], [m.umbC, m.umbD]][colors % 4];
-  const panels = [];
-  const N = 8, R = 1.35;
+  // Eight striped panels and their dark rims, each drawn as one mesh (2 draw calls, was 16). Opening and folding
+  // re-poses the few hundred corners of those two meshes instead of moving 16 separate pieces.
+  const N = 8, R = 1.35, half = Math.PI / N;
+  const panelGeos = [], rimGeos = [];
   for (let k = 0; k < N; k++) {
-    const piv = new THREE.Group(); piv.rotation.y = k / N * Math.PI * 2; canopy.add(piv);
-    const tilt = new THREE.Group(); piv.add(tilt);
-    // one triangular panel from the tip outward
     const geo = new THREE.BufferGeometry();
-    const half = Math.PI / N;
     const v = [0, 0, 0, Math.sin(-half) * R, 0, Math.cos(-half) * R, Math.sin(half) * R, 0, Math.cos(half) * R];
     geo.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
     geo.computeVertexNormals();
-    const panel = new THREE.Group();
-    const pb = new PartBuilder();
-    pb.add(geo, pair[k % 2], 0, 0, 0, 0, 0, 0, false);
-    pb.build(panel, { thickness: 0 });
-    // a dark edge along the rim so it reads as a cartoon outline
-    const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 2 * Math.sin(half) * R, 5).rotateZ(Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: 0x2a2118 }));
-    rim.position.set(0, 0, Math.cos(half) * R);
-    panel.add(rim);
-    tilt.add(panel);
-    panels.push(tilt);
+    panelGeos.push(bakeGroups([[pair[k % 2], [{ geo, matrix: null }]]]));
+    rimGeos.push(new THREE.CylinderGeometry(0.018, 0.018, 2 * Math.sin(half) * R, 5).rotateZ(Math.PI / 2)
+      .translate(0, 0, Math.cos(half) * R).toNonIndexed());
   }
-  return { root, canopy, panels, set(open) {
+  const panelsMesh = posable(panelGeos, bakedToon(THREE.DoubleSide));
+  panelsMesh.castShadow = true; panelsMesh.receiveShadow = true;
+  const rimMesh = posable(rimGeos, rimMat());
+  canopy.add(panelsMesh, rimMesh);
+  const tilt = [], q = new THREE.Matrix4(), ry = new THREE.Matrix4();
+  for (let k = 0; k < N; k++) tilt.push(new THREE.Matrix4());
+  return { root, canopy, set(open) {
     // open: panels slope gently down; folded: they hang nearly straight down along the pole
     const a = THREE.MathUtils.lerp(1.45, 0.38, open);
-    for (const t of panels) t.rotation.x = a;
+    q.makeRotationX(a);
+    for (let k = 0; k < N; k++) tilt[k].multiplyMatrices(ry.makeRotationY(k / N * Math.PI * 2), q);
+    panelsMesh.pose(tilt); rimMesh.pose(tilt);
     canopy.position.y = THREE.MathUtils.lerp(2.0, 2.35, open);
   } };
+}
+
+let rimM = null;
+const rimMat = () => rimM || (rimM = new THREE.MeshBasicMaterial({ color: 0x2a2118 }));
+
+// One mesh made of several pieces that can each be turned to a new pose (pose(matrices), one matrix per piece).
+function posable(parts, mat) {
+  const geo = concatGeometries(parts);
+  const base = parts.map((g) => ({ p: g.attributes.position.array.slice(), n: g.attributes.normal.array.slice() }));
+  for (const g of parts) g.dispose();
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.pose = (ms) => {
+    const P = geo.attributes.position.array, Nn = geo.attributes.normal.array;
+    let o = 0;
+    for (let i = 0; i < base.length; i++) {
+      const e = ms[i].elements, bp = base[i].p, bn = base[i].n;
+      for (let j = 0; j < bp.length; j += 3) {
+        const x = bp[j], y = bp[j + 1], z = bp[j + 2];
+        P[o + j] = e[0] * x + e[4] * y + e[8] * z + e[12];
+        P[o + j + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
+        P[o + j + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+        const nx = bn[j], ny = bn[j + 1], nz = bn[j + 2];   // rotations only, so the same matrix turns the normals
+        Nn[o + j] = e[0] * nx + e[4] * ny + e[8] * nz;
+        Nn[o + j + 1] = e[1] * nx + e[5] * ny + e[9] * nz;
+        Nn[o + j + 2] = e[2] * nx + e[6] * ny + e[10] * nz;
+      }
+      o += bp.length;
+    }
+    geo.attributes.position.needsUpdate = true; geo.attributes.normal.needsUpdate = true;
+    geo.computeBoundingSphere();
+  };
+  return mesh;
 }
 
 export function palmModel(seed = 0) {

@@ -69,8 +69,8 @@ export class Poop {
   }
 
   clear() {
-    for (const d of this.drops) { this.scene.remove(d.m); this.scene.remove(d.sh); }
-    for (const s of this.splats) this.scene.remove(s.m);
+    for (const d of this.drops) { this.scene.remove(d.m); this.scene.remove(d.sh); d.sh.material.dispose(); }
+    for (const s of this.splats) { this.scene.remove(s.m); s.m.material.dispose(); }
     this.drops = []; this.splats = [];
   }
 
@@ -82,7 +82,9 @@ export class Poop {
     const ground = Math.max(this.world.heightAt(x, z), 0);
     const t = Poop.fallTime(y - ground);
     const lx = x + vx * t, lz = z + vz * t;
-    const m = built((pb, mm) => { pb.add(sph(0.09, 1, 1.25, 1), mm.white, 0, 0, 0); pb.add(sph(0.035), mm.rockDark, 0.03, 0.04, 0.06, 0, 0, 0, false); }, 0.012);
+    // one drop is built the first time and copied after that (the copies share its shape)
+    if (!this.dropProto) this.dropProto = built((pb, mm) => { pb.add(sph(0.09, 1, 1.25, 1), mm.white, 0, 0, 0); pb.add(sph(0.035), mm.rockDark, 0.03, 0.04, 0.06, 0, 0, 0, false); }, 0.012);
+    const m = this.dropProto.clone();
     m.position.set(x, y, z);
     this.scene.add(m);
     const sh = blobShadow(0.26, 0);
@@ -144,7 +146,7 @@ export class Poop {
       const ground = w.heightAt(d.x, d.z);
       if (!done && d.y <= Math.max(ground, 0) + 0.03) done = ground > 0.02 ? 'splat' : 'sea';
       if (!done) continue;
-      this.scene.remove(d.m); this.scene.remove(d.sh);
+      this.scene.remove(d.m); this.scene.remove(d.sh); d.sh.material.dispose();
       this.drops.splice(i, 1);
       if (done === 'splat') {
         const y = ground + 0.012 + this.splats.length * 0.0005;

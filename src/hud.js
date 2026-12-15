@@ -80,7 +80,8 @@ export class Fx {
   }
   setSize(px) { this.points.material.size = px; }
   ring(x, y, z) {
-    const m = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.42, 40).rotateX(-Math.PI / 2),
+    if (!this.ringGeo) this.ringGeo = new THREE.RingGeometry(0.3, 0.42, 40).rotateX(-Math.PI / 2);
+    const m = new THREE.Mesh(this.ringGeo,
       new THREE.MeshBasicMaterial({ color: 0xfffbe8, transparent: true, opacity: 0.9, depthWrite: false }));
     m.position.set(x, y, z); m.renderOrder = 3;
     this.scene.add(m);
@@ -101,7 +102,7 @@ export class Fx {
       const r = this.rings[k]; r.t += dt;
       const s = 1 + r.t * 5;
       r.m.scale.set(s, 1, s); r.m.material.opacity = Math.max(0, 0.9 - r.t * 1.3);
-      if (r.t > 0.7) { this.scene.remove(r.m); r.m.geometry.dispose(); this.rings.splice(k, 1); }
+      if (r.t > 0.7) { this.scene.remove(r.m); r.m.material.dispose(); this.rings.splice(k, 1); }
     }
     let any = false;
     for (let i = 0; i < this.N; i++) {

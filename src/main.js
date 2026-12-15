@@ -13,6 +13,7 @@ import { Store, ParentPanel } from './parent.js';
 import { TurnMe } from './rotate.js';
 import { FullScreen } from './fullscreen.js';
 import { LEVELS } from './levels.js';
+import { flockOf } from './flock.js';
 
 const step = (p) => { if (window.__loadStep) window.__loadStep(p); };
 step(0.78);
@@ -23,10 +24,20 @@ const canvas = document.getElementById('game');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
+// The scenery's shadows are drawn once and kept; they are drawn again only when something that casts one moves
+// (an umbrella, the bridge, the gate), the beach changes, or the sun moves at golden hour. The kid and the gulls
+// carry soft round shadows of their own, so most frames draw no shadow pass at all.
+renderer.shadowMap.autoUpdate = false;
+renderer.shadowMap.needsUpdate = true;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 const PIXEL_BUDGET = 4.2e6;
 const dprCap = () => Math.min(window.devicePixelRatio || 1, 2, Math.max(1, Math.sqrt(PIXEL_BUDGET / (window.innerWidth * window.innerHeight))));
-let dpr = dprCap(), dprDrop = 0;
+// Sharpness steps down when frames run slow and back up when there is room. The step that worked is kept for the
+// next visit, so a slower tablet starts where it ended up last time.
+const QKEY = 'mine-quality-v1';
+let dprDrop = 0;
+try { dprDrop = Math.min(1, Math.max(0, +localStorage.getItem(QKEY) || 0)); } catch (e) { /* private mode */ }
+let dpr = Math.max(1, dprCap() - dprDrop);
 renderer.setPixelRatio(dpr);
 
 const scene = new THREE.Scene();
@@ -84,6 +95,7 @@ function layout() {
   const sc = daylight.sun.shadow.camera;
   sc.left = -13; sc.right = 13; sc.top = 13; sc.bottom = -13; sc.far = 80; sc.updateProjectionMatrix();
   daylight.setFocus(0, 0);
+  renderer.shadowMap.needsUpdate = true;
   fx.setSize(Math.max(6, Math.min(12, ppu * 0.2)));
 }
 layout();
@@ -225,7 +237,7 @@ function loop(now) {
   requestAnimationFrame(loop);
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  if (panel.isOpen || turnMe.on) { renderer.render(scene, camera); return; }
+  if (panel.isOpen || turnMe.on) { draw(); return; }
   time += dt;
   keyWalk();
   daylight.paused = turnMe.on || game.paused;   // the play clock waits while the how-to waits
@@ -236,7 +248,7 @@ function loop(now) {
   else if (!ending && endShown) endShown = false;
   // a bridge or gate that has just finished moving opens or closes a way across: work the paths out again
   let moved = false;
-  world.update(dt, time, daylight.tint);
+  if (world.update(dt, time, daylight.tint)) renderer.shadowMap.needsUpdate = true;
   for (const t of world.toggles) if (t.settled) {
     t.settled = false;
     if (t.kind === 'bridge' || t.kind === 'gate') { moved = true; if (t.kind === 'bridge') audio.toggle('bridge-land', true); }
@@ -250,12 +262,39 @@ function loop(now) {
   marker.material.opacity = markerT < 0.6 ? 0.5 * (1 - markerT / 0.6) : 0;
   marker.scale.setScalar(1 + markerT * 0.8);
   scene.background = daylight.bg;
-  renderer.render(scene, camera);
+  draw();
   game.placeBubbles(camera, W, H);
-  frameAvg += (dt * 1000 - frameAvg) * 0.05;
-  if (frameAvg > 24 && dpr > 1) { if (++slowFrames > 120) { dprDrop += 0.25; layout(); slowFrames = 0; frameAvg = 16; } }
-  else slowFrames = 0;
+  tune(dt);
 }
+
+const sunWas = new THREE.Vector3(), beachWas = { v: null };
+function draw() {
+  // shadows: only when the sun has moved a little or the beach was rebuilt
+  if (sunWas.distanceToSquared(daylight.sun.position) > 0.01 || beachWas.v !== world.level) {
+    sunWas.copy(daylight.sun.position); beachWas.v = world.level; renderer.shadowMap.needsUpdate = true;
+  }
+  flockOf(scene).sync();
+  renderer.render(scene, camera);
+}
+
+// sharpness: down a step after about 2 s of slow frames, up a step after about 8 s of smooth ones; if a step up
+// turns out too much, it stays down for the rest of the visit (no flip-flopping)
+let fastFrames = 0, upLocked = false, lastUp = -1e9;
+function tune(dt) {
+  if (document.hidden || !game.running) return;
+  frameAvg += (dt * 1000 - frameAvg) * 0.05;
+  if (frameAvg > 22 && dpr > 1) {
+    fastFrames = 0;
+    if (++slowFrames > 120) {
+      if (time - lastUp < 20) upLocked = true;
+      dprDrop = Math.min(1, dprDrop + 0.25); layout(); slowFrames = 0; frameAvg = 16; saveQ();
+    }
+  } else if (frameAvg < 17.5 && dprDrop > 0 && !upLocked) {
+    slowFrames = 0;
+    if (++fastFrames > 480) { dprDrop = Math.max(0, dprDrop - 0.25); lastUp = time; layout(); fastFrames = 0; saveQ(); }
+  } else { slowFrames = 0; fastFrames = 0; }
+}
+function saveQ() { try { localStorage.setItem(QKEY, String(dprDrop)); } catch (e) { /* fine */ } }
 requestAnimationFrame((t) => { last = t; loop(t); });
 step(1);
 document.body.classList.add('ready');

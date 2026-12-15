@@ -37,8 +37,8 @@ import { KID_SPEED } from './kid.js';
 import { Coach } from './coach.js';
 
 const MODES = {
-  little: { reaction: 1.6, margin: [1.9, 1.05], minD: 0.8, cruise: [3.2, 4.0], walk: [1.3, 1.7], walkChance: 0.35, toggle: 1.8, rubber: 0.85, win: 0.08, loss: 0.18, mercy: 1.5 },
-  big:    { reaction: 0.8, margin: [1.75, 0.7], minD: 0.3, cruise: [4.0, 5.6], walk: [1.7, 2.2], walkChance: 0.45, toggle: 1.2, rubber: 0, win: 0.1, loss: 0.18, mercy: 0.6 },
+  little: { reaction: 1.6, margin: [1.9, 1.05], minD: 0.8, cruise: [3.2, 4.0], walk: [1.3, 1.7], walkChance: 0.35, toggle: 1.8, rubber: 0.85, win: 0.08, loss: 0.18, mercy: 1.5, spot: [0.6, 0.35] },
+  big:    { reaction: 0.8, margin: [1.75, 0.7], minD: 0.3, cruise: [4.0, 5.6], walk: [1.7, 2.2], walkChance: 0.45, toggle: 1.2, rubber: 0, win: 0.1, loss: 0.18, mercy: 0.6, spot: [0.3, 0.22] },
 };
 
 export class Game {
@@ -66,7 +66,28 @@ export class Game {
   // ---------------------------------------------------------------- the how-to on First Beach
   get paused() { return !!this.tut.step; }
   // true while the how-to waits for one particular tap (the umbrella), so taps on the sand do nothing
-  get waitsForToggle() { return !!this.tut.step && (this.tut.step.id === 'umbrella' || this.tut.step.id === 'shield'); }
+  get waitsForToggle() { return !!this.wantToggle; }
+  // which kind of thing the how-to wants tapped: umbrella, bridge or gate
+  get wantToggle() {
+    const id = this.tut.step && this.tut.step.id;
+    return id === 'umbrella' || id === 'shield' ? 'umbrella' : id === 'bridge' || id === 'gate' ? id : null;
+  }
+  // the next new thing on this beach to show, the first time it turns up (one stop before an item, never two at once)
+  nextIntro() {
+    const L = LEVELS[this.beach], done = this.tut.done, w = this.world;
+    const at = (x, z, up = 0.8) => { const v = new THREE.Vector3(x, Math.max(w.heightAt(x, z), 0) + up, z); return () => v; };
+    const thing = (k) => L.things.find((t) => t.t === k);
+    const tog = (k) => w.toggles.find((t) => t.kind === k && !t.on);
+    const list = [];
+    if (thing('castle')) { const c = thing('castle'); list.push(['castle', at(c.x, c.z)]); }
+    if (L.stream && tog('bridge')) { const b = tog('bridge'); list.push(['bridge', at(b.tapX ?? b.x, b.tapZ ?? b.z, b.tapY || 0.3)]); }
+    if (L.fence && tog('gate')) { const g = tog('gate'); list.push(['gate', at(g.x, g.z, g.tapY || 0.4)]); }
+    if (thing('palm')) { const c = thing('palm'); list.push(['palm', at(c.x, c.z, 1.6)]); }
+    if (thing('lifeguard')) { const c = thing('lifeguard'); list.push(['lifeguard', at(c.x, c.z, 1.4)]); }
+    if (L.pools) { const p = L.pools[0]; list.push(['pool', at(p.x, p.z, 0.1)]); }
+    if (L.wind) list.push(['wind', () => (this.gulls[0] ? this.gulls[0].pos : null)]);
+    return list.find(([id]) => !done.has(id));
+  }
   // true while a how-to stop waits for a tap on a gull
   get waitsForGull() { return !!this.tut.step && this.tut.step.id === 'shoo'; }
   // always: a how-to stop for a new idea on a later beach (not only during First Beach's how-to)
@@ -85,7 +106,7 @@ export class Game {
     this.coach.hide();
   }
   // a tap that walks the kid somewhere
-  onWalk() { this.learned('walk', 'item', 'mine', 'walker', 'poop', 'blocker'); }
+  onWalk() { this.learned('walk', 'item', 'mine', 'walker', 'poop', 'blocker', 'castle', 'palm', 'lifeguard', 'pool', 'wind'); }
   resetHowTo() { this.tut.done.clear(); this.tut.step = null; this.coach.hide(); this.lap = 0; }
 
   get M() { return MODES[this.mode]; }
@@ -120,7 +141,7 @@ export class Game {
   // ---------------------------------------------------------------- the item
   clearItem() {
     const it = this.item;
-    if (it.m) { this.scene.remove(it.m.root); this.scene.remove(it.m.shadow); }
+    if (it.m) { this.scene.remove(it.m.root); this.scene.remove(it.m.shadow); it.m.dispose(); }
     it.m = null; it.state = 'none';
   }
 
@@ -202,6 +223,11 @@ export class Game {
     // the gulls keep roaming while they wait, so what counts is when each would arrive: it spots the item just in time
     // for that, from wherever it has wandered to by then (and never wanders closer than it started)
     this.arriveAt = this.spotAt.map((s, k) => s + etas[k]);
+    // but they are quick to see it: every gull shouts MINE! within a moment or two and sets off, and the fairness
+    // comes from how they get there (a slower glide, a circle overhead to size it up), not from gulls that dawdle
+    const byArrive = this.gulls.map((g, k) => k).sort((a, b) => this.arriveAt[a] - this.arriveAt[b]);
+    this.reactAt = [];
+    byArrive.forEach((k, n) => { this.reactAt[k] = M.spot[0] + Math.random() * 0.15 + n * (M.spot[1] + Math.random() * 0.2); });
     this.gulls.forEach((g) => {
       g.keepOff = Math.hypot(g.pos.x - x, g.pos.z - z);
       if (g.wp && Math.hypot(g.wp.x - x, g.wp.z - z) < Math.max(2.5, g.keepOff)) g.wp = null;
@@ -283,7 +309,7 @@ export class Game {
   setback(sec) {
     if (this.phase !== 'round' || !this.arriveAt) return;
     const f = this.mode === 'little' ? 1 : 0.5;
-    this.gulls.forEach((g, k) => { if (g.state === 'roam') this.arriveAt[k] += sec * f; });
+    this.gulls.forEach((g, k) => { if (g.state === 'roam' || (g.state === 'chase' && g.paced && !g.diving)) this.arriveAt[k] += sec * f; });
   }
 
   // a tap near a gull on the screen: shoo it (from The Stream on). Returns true if a gull was shooed.
@@ -487,22 +513,23 @@ export class Game {
   }
   flip(t) {
     if (t.kind === 'gate' && this.kid && Math.hypot(this.kid.pos.x - t.x, this.kid.pos.z - t.z) < 0.6) return;
-    if (this.waitsForGull || (this.waitsForToggle && t.kind !== 'umbrella')) return;
+    if (this.waitsForGull || (this.waitsForToggle && t.kind !== this.wantToggle)) return;
     // a tip that waits for a walk also goes when the kid taps a bridge or gate (the item may be across it)
     if (this.paused && !this.waitsForToggle) this.onWalk();
     t.on = !t.on; t.settled = false;
     this.audio.toggle(t.kind, t.on);
     this.tapped = true;
     if (t.kind === 'umbrella') this.learned('umbrella', 'shield');
+    if (t.kind === 'bridge' || t.kind === 'gate') this.learned(t.kind);
     if (t.hint) { t.hint.visible = false; }
     if (t.kind === 'umbrella') this.fx.burst(t.x, t.y + 2.2, t.z, 8);
   }
 
   // a soft ring that pulses round things you can tap, until the first tap on this beach
   makeHints() {
-    for (const h of this.hints) this.scene.remove(h);
+    for (const h of this.hints) { this.scene.remove(h); h.material.dispose(); }
     this.hints = [];
-    const geo = new THREE.RingGeometry(0.55, 0.68, 40).rotateX(-Math.PI / 2);
+    const geo = this.hintGeo || (this.hintGeo = new THREE.RingGeometry(0.55, 0.68, 40).rotateX(-Math.PI / 2));
     for (const t of this.world.toggles) {
       const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xfff6d0, transparent: true, opacity: 0, depthWrite: false }));
       const x = t.tapX ?? t.x, z = t.tapZ ?? t.z;
@@ -604,12 +631,18 @@ export class Game {
       this.roundT += dt;
       if (it.state === 'ready' && this.tut.round === 1) this.teach('item', () => it.pos);
       this.gulls.forEach((g, k) => {
-        const due = g.fixedSpot ? this.spotAt[k] : Math.max(this.M.minD, this.arriveAt[k] - (g.timeLeft(it, this.cruise) + 0.6));
+        const due = g.fixedSpot ? this.spotAt[k] : Math.min(this.reactAt[k], Math.max(this.M.minD, this.arriveAt[k] - (g.timeLeft(it, this.cruise) + 0.6)));
         if (g.state === 'roam' && this.roundT >= due && it.state === 'ready') {
+          if (!g.fixedSpot) g.pace(this.arriveAt[k] - this.roundT - 0.6, it, this.cruise);
           g.spot(it);
           if (this.tut.round >= 2) this.teach('mine', () => g.pos);
           if (this.tier.shoo) this.teach('shoo', () => g.pos, true);
           if (g.plan.walk) this.teach('walker', () => g.pos);
+        }
+        // a gull circling overhead dives just in time for its fair arrival (a kid slowed by poop buys a little more circling)
+        if (g.state === 'chase' && g.paced && !g.diving && !g.walking && it.state === 'ready') {
+          const c = this.arriveAt[k] - this.roundT - (g.timeLeftNoSpin(it, this.cruise * g.flyScale) + 0.55);
+          if (c <= 0) { g.circleT = 0; g.diving = true; } else g.circleT = c;
         }
         if (g.landedNow) { g.landedNow = false; this.teach('walker', () => g.pos); }
       });
@@ -632,9 +665,11 @@ export class Game {
           // the how-to: before the third item, show how to tap an umbrella
           const u = this.tut.active && this.tut.round === 2 && this.world.toggles.find((t) => t.kind === 'umbrella' && !t.on);
           // the first beach with aimed poop: show that an open umbrella keeps it off you
+          let n = null;
           const s = this.tier.aim && !this.tut.done.has('shield') && this.world.toggles.find((t) => t.kind === 'umbrella' && !t.on);
           if (u && this.teach('umbrella', () => new THREE.Vector3(u.x, u.y + 1.4, u.z))) { /* waits for the tap */ }
           else if (s && this.teach('shield', () => new THREE.Vector3(s.x, s.y + 1.4, s.z), true)) { /* waits for the tap */ }
+          else if (!this.tut.active && (n = this.nextIntro()) && this.teach(n[0], n[1], true)) { /* something new on this beach */ }
           else { this.afterT = 0; this.spawn(); }
         }
       }

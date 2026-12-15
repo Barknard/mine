@@ -35,6 +35,14 @@ export const STEPS = {
   shoo: 'Tap a gull to shoo it away!',
   shield: 'Gulls can poop on you! Open an umbrella and stand under it.',
   blocker: 'A cheeky gull is in your way! Walk round it, or tap it to shoo it.',
+  // new things on the beach, shown the first time each one turns up
+  castle: 'Sandcastles are in the way. Find a gap to get through!',
+  palm: 'Flying gulls have to go round palm trees.',
+  bridge: 'You cannot walk in the water. Tap the bridge to put it down!',
+  gate: 'The fence is in the way. Tap the gate to open it!',
+  lifeguard: 'Flying gulls have to go round the lifeguard chair.',
+  pool: 'Tide pools are too deep to walk through. Go round!',
+  wind: 'It is windy! The wind blows the gulls about.',
 };
 
 export class Coach {

@@ -13,7 +13,8 @@ export class Kid {
     this.world = world; this.grid = grid; this.audio = audio;
     this.m = kidModel();
     this.root = this.m.root;
-    this.root.traverse((o) => { if (o.isMesh && o !== this.m.shadow) o.castShadow = true; });
+    // the soft round shadow under the kid stands in for a real one, so the scenery's shadows can be drawn once and kept
+    this.root.traverse((o) => { if (o.isMesh) o.castShadow = false; });
     scene.add(this.root);
     this.pos = new THREE.Vector3();
     this.heading = Math.PI * 1.25;

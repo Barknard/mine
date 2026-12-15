@@ -12,3 +12,12 @@ Built with three.js. Sound credits are in CREDITS.md.
 ## Run it
 
 Serve the folder with any static web server (for example `python3 -m http.server`) and open `index.html`.
+
+## Build
+
+The page loads `mine.js`, one file built from `src/` and three.js. After changing anything in `src/`, run `npm install` once and then `npm run build`, and commit the new `mine.js`.
+
+## Versions
+
+- `v1` branch: the first full version, kept as it was
+- `main`: the latest

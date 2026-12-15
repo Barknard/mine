@@ -2,7 +2,7 @@
 // shallow), and every thing on the sand for the current level. Also answers the two questions the game keeps asking:
 // can the kid stand here, and what tall things must a gull fly round.
 import * as THREE from 'three';
-import { toon } from './toon.js';
+import { toon, bakeable, bakedToon, bakeGroups, concatGeometries } from './toon.js';
 import { rockModel, castleModel, umbrellaModel, palmModel, bridgeModel, fenceModel, gateModel, lifeguardModel, decoModel } from './models.js';
 
 export const WATER_Y = 0;
@@ -111,6 +111,52 @@ export class World {
     if (level.fence) this.addFence(level.fence);
     // grass tufts along the top of the beach, out of the way
     this.addTufts();
+    this.batchStatics();
+  }
+
+  // Everything on the beach that never moves (rocks, castles, palms, the fence, shells, grass) is folded into one
+  // colored mesh and one outline mesh per kind of surface: a handful of draw calls for the whole beach instead of ~80.
+  batchStatics() {
+    const skip = new Set();
+    for (const t of this.toggles) (t.obj.root || t.obj).traverse((o) => skip.add(o));
+    this.group.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4().copy(this.group.matrixWorld).invert();
+    const bins = new Map(), victims = [], m4 = new THREE.Matrix4(), nm = new THREE.Matrix3(), v = new THREE.Vector3();
+    this.group.traverse((o) => {
+      if (!o.isMesh || skip.has(o) || o.isInstancedMesh) return;
+      const mat = o.material;
+      let key, target, kind;
+      if (mat === bakedToon(mat.side)) { kind = 'color'; target = mat; }
+      else if (bakeable(mat)) { kind = 'plain'; target = bakedToon(mat.side); }
+      else if (mat.side === THREE.BackSide && o.geometry.attributes.oNormal) { kind = 'outline'; target = mat; }
+      else return;
+      key = (kind === 'outline' ? 'o' : 'c') + target.uuid;
+      if (!bins.has(key)) bins.set(key, { target, outline: kind === 'outline', geos: [], cast: false, recv: false });
+      const b = bins.get(key);
+      m4.multiplyMatrices(inv, o.matrixWorld);
+      let g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+      if (kind === 'plain') g = bakeGroups([[mat, [{ geo: g, matrix: null }]]]);
+      g.applyMatrix4(m4);
+      if (kind === 'outline') {
+        nm.getNormalMatrix(m4);
+        const on = g.attributes.oNormal;
+        for (let i = 0; i < on.count; i++) { v.fromBufferAttribute(on, i).applyMatrix3(nm).normalize(); on.setXYZ(i, v.x, v.y, v.z); }
+      }
+      for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'color', 'oNormal'].includes(k)) g.deleteAttribute(k);
+      b.geos.push(g);
+      b.cast = b.cast || o.castShadow; b.recv = b.recv || o.receiveShadow || kind !== 'outline';
+      victims.push(o);
+    });
+    for (const o of victims) { o.parent.remove(o); o.geometry.dispose(); }
+    for (const b of bins.values()) {
+      const geo = concatGeometries(b.geos);
+      for (const g of b.geos) g.dispose();
+      const mesh = new THREE.Mesh(geo, b.target);
+      mesh.castShadow = b.cast; mesh.receiveShadow = !b.outline && b.recv;
+      if (b.outline) mesh.renderOrder = -1;
+      mesh.name = 'statics';
+      this.group.add(mesh);
+    }
   }
 
   addThing(th) {

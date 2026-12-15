@@ -78,7 +78,6 @@
   @media (orientation: portrait) and (max-width: 600px) and (pointer: coarse) { .turnme.early { display: flex; } }
   #nogl { display: none; position: fixed; inset: 0; align-items: center; justify-content: center; font: 18px -apple-system, sans-serif; color: #2a2118; padding: 24px; text-align: center; }
 </style>
-<script type="importmap">{ "imports": { "three": "./vendor/three.min.js" } }</script>
 </head>
 <body>
 <canvas id="game"></canvas>
@@ -118,14 +117,14 @@
   // loading progress for the title's bar: three quarters for the game's files arriving (counted as the browser fetches
   // them), the rest from main.js as it builds the sandbox, full when the game is ready. The bar never runs ahead of it.
   (function () {
-    var FILES = 19, seen = {}, n = 0, prog = 0.03;
+    var FILES = 1, seen = {}, n = 0, prog = 0.03;
     function set(p) { prog = Math.max(prog, Math.min(1, p)); }
     window.__loadStep = set;
     window.__loadProgress = function () { return document.body.classList.contains('ready') ? 1 : prog; };
     function count(list) {
       for (var i = 0; i < list.length; i++) {
         var u = list[i].name;
-        if (!seen[u] && (u.indexOf('/src/') >= 0 || u.indexOf('/vendor/') >= 0)) { seen[u] = 1; n++; }
+        if (!seen[u] && u.indexOf('/mine.js') >= 0) { seen[u] = 1; n++; }
       }
       set(0.75 * Math.min(1, n / FILES));
     }
@@ -257,6 +256,7 @@
     setTimeout(function () { fail('still loading after 30 seconds'); }, 30000);
   })();
 </script>
-<script type="module" src="./src/main.js"></script>
+<!-- the whole game in one file, built from src/ (npm run build) -->
+<script type="module" src="./mine.js"></script>
 </body>
 </html>

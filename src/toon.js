@@ -57,6 +57,45 @@ export function addOutlineNormals(geo) {
   return geo;
 }
 
+// A toon material with nothing but a flat color can be folded into vertex colors.
+export function bakeable(mat) {
+  return mat && mat.isMeshToonMaterial && !mat.map && !mat.vertexColors && !mat.transparent &&
+    (!mat.emissive || mat.emissive.getHex() === 0) && !mat.userData.live;
+}
+const bakedMats = new Map();
+export function bakedToon(side = THREE.FrontSide) {
+  if (!bakedMats.has(side)) bakedMats.set(side, new THREE.MeshToonMaterial({ color: 0xffffff, vertexColors: true, gradientMap: toonGradient(), side }));
+  return bakedMats.get(side);
+}
+// groups: [[material, [{geo, matrix}]]] -> one geometry with a color attribute
+export function bakeGroups(groups) {
+  const parts = groups.map(([mat, list]) => [mat, mergeGeometries(list)]);
+  const geo = concatGeometries(parts.map((p) => p[1]));
+  const n = geo.attributes.position.count, col = new Float32Array(n * 3);
+  let o = 0;
+  for (const [mat, g] of parts) {
+    const c = g.attributes.position.count;
+    for (let i = 0; i < c; i++) { col[(o + i) * 3] = mat.color.r; col[(o + i) * 3 + 1] = mat.color.g; col[(o + i) * 3 + 2] = mat.color.b; }
+    o += c; g.dispose();
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return geo;
+}
+// Join geometries that have the same attributes (non-indexed), in order.
+export function concatGeometries(list) {
+  const out = new THREE.BufferGeometry();
+  const names = Object.keys(list[0].attributes).filter((k) => list.every((g) => g.attributes[k]));
+  for (const k of names) {
+    const size = list[0].attributes[k].itemSize;
+    let n = 0; for (const g of list) n += g.attributes[k].count;
+    const arr = new Float32Array(n * size);
+    let o = 0; for (const g of list) { arr.set(g.attributes[k].array, o); o += g.attributes[k].array.length; }
+    out.setAttribute(k, new THREE.BufferAttribute(arr, size));
+  }
+  out.computeBoundingSphere();
+  return out;
+}
+
 // Merge many small pieces into one geometry per material to keep draw calls low.
 export function mergeGeometries(list) {
   let count = 0;
@@ -101,7 +140,19 @@ export class PartBuilder {
     return this;
   }
   build(group, { thickness = 0.022, shadows = true } = {}) {
+    // Plain toon colors are painted into the mesh itself, so a part with five colors is still one draw call.
+    const plain = new Map(), rest = new Map();
     for (const [mat, list] of this.byMat) {
+      if (bakeable(mat)) { const k = mat.side; if (!plain.has(k)) plain.set(k, []); plain.get(k).push([mat, list]); }
+      else rest.set(mat, list);
+    }
+    for (const [side, groups] of plain) {
+      const mesh = new THREE.Mesh(bakeGroups(groups), bakedToon(side));
+      mesh.castShadow = shadows;
+      mesh.receiveShadow = shadows;
+      group.add(mesh);
+    }
+    for (const [mat, list] of rest) {
       const mesh = new THREE.Mesh(mergeGeometries(list), mat);
       mesh.castShadow = shadows;
       mesh.receiveShadow = shadows;

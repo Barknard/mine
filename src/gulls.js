@@ -13,6 +13,7 @@
 // land right in the kid's way and shuffle about flapping to block the path ('block').
 import * as THREE from 'three';
 import { gullModel } from './models.js';
+import { flockOf } from './flock.js';
 
 const CRUISE_Y = 2.2;     // flying height in a chase: under the umbrellas and palms, so they really are in the way
 const ROAM_Y = 3.1;       // lazy roaming height, above everything
@@ -36,9 +37,10 @@ export class Gull {
     this.i = i;
     this.audio = audio;
     this.grid = grid;
-    this.m = gullModel();
+    this.m = gullModel(true);            // the skeleton only: the flock draws all the gulls at once
     this.root = this.m.root;
-    this.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+    this.flock = flockOf(scene);
+    this.flock.add(this.m);
     this.root.scale.setScalar(1.15);
     scene.add(this.root);
     this.shadow = this.m.shadow;
@@ -82,7 +84,7 @@ export class Gull {
   }
 
   dispose(scene) {
-    scene.remove(this.root); scene.remove(this.shadow);
+    scene.remove(this.root); scene.remove(this.shadow); this.shadow.material.dispose(); this.flock.remove(this.m);
     this.bubble.remove();
   }
 
@@ -109,7 +111,29 @@ export class Gull {
   }
 
   // the round is over for this gull: back to roaming from wherever it is
-  goHome() { this.state = 'roam'; this.t = 0; this.wp = null; this.bomb = false; this.takeOff(); }
+  goHome() { this.state = 'roam'; this.t = 0; this.wp = null; this.bomb = false; this.circleT = 0; this.paced = false; this.takeOff(); }
+
+  // it has seen the item early, with time to spare before its fair arrival: glide a bit slower, and spend whatever is
+  // left circling high over the spot, eyeing it, before it dives
+  pace(left, item, cruise) {
+    this.circleT = 0; this.paced = false; this.diving = false;
+    const p = this.plan;
+    if (!p || left <= 0) return;
+    if (p.walk && p.fromGround && this.walking) {
+      // already on its feet near the item: walk slower, and if that is not enough, take off and fly in instead
+      const walkT = this.timeLeftNoSpin(item, cruise);
+      if (left > walkT * 2) p.fromGround = false;
+      else { this.walkScale = Math.max(0.5, walkT / left); return; }
+    }
+    const tx = p.walk && p.land ? p.land[0] : item.pos.x, tz = p.walk && p.land ? p.land[1] : item.pos.z;
+    const flyT = Math.hypot(tx - this.pos.x, tz - this.pos.z) / cruise + 0.5;
+    const slack = left - this.timeLeftNoSpin(item, cruise);
+    if (slack <= 0) return;
+    this.flyScale = Math.max(0.62, flyT / (flyT + slack));
+    this.circleT = Math.max(0, slack - (flyT / this.flyScale - flyT));
+    this.circleDir = Math.random() < 0.5 ? -1 : 1;
+    this.paced = true;    // the game keeps its circling in step with its fair arrival time from here on
+  }
 
   // bumped, slipped or shooed: tumble round, pushed along (dx, dz), and lose a moment
   spinOut(dx, dz, why = 'bump') {
@@ -162,7 +186,7 @@ export class Gull {
 
   // seconds it still needs to reach the item, as things stand (for the head start and the Little mode ease-off)
   timeLeft(item, cruise) {
-    return this.timeLeftNoSpin(item, cruise) + this.spinT;
+    return this.timeLeftNoSpin(item, cruise) + this.spinT + (this.state === 'chase' ? this.circleT || 0 : 0);
   }
   timeLeftNoSpin(item, cruise) {
     const p = this.plan;
@@ -223,6 +247,15 @@ export class Gull {
       const iy = walker ? world.groundAt(ix, iz) + 0.05 : item.pos.y;
       const dh = Math.hypot(ix - this.pos.x, iz - this.pos.z);
       // fly round anything tall that is in the way (open umbrellas, palms, the lifeguard chair)
+      if (this.circleT > 0) {
+        // up high, circling round the spot to size it up, then down it comes
+        const R = 1.8, dc = Math.hypot(this.pos.x - ix, this.pos.z - iz);
+        if (dc < R + 1.0) {
+          this.circleT -= dt;
+          const a = Math.atan2(this.pos.z - iz, this.pos.x - ix) + this.circleDir * 0.8;
+          tx = ix + Math.cos(a) * R; tz = iz + Math.sin(a) * R; ty = ROAM_Y; steer = 3.2; this.landing = false;
+        } else { tx = ix; tz = iz; ty = ROAM_Y; this.landing = false; }
+      } else {
       const wp = this.detour(world, ix, iz);
       tx = wp[0]; tz = wp[1];
       ty = dh > 2.4 || wp.detour ? CRUISE_Y : iy + 0.25 + Math.max(0, dh - 0.4) * 0.8;
@@ -235,6 +268,7 @@ export class Gull {
         if (this.landing && !this.landSeen) { this.landSeen = true; this.landedNow = true; }   // coming in to land
         if (dh < 0.3 && this.pos.y - iy < 0.5) { this.land(world); return; }
       } else if (dh < 0.4 && this.pos.y - iy < 0.55) { ctx.grab(this); }
+      }
     } else if (this.state === 'cheer') {
       // a happy loop overhead after winning a beach
       this.circleA += dt * 1.4;
